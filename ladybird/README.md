@@ -45,3 +45,21 @@ version and the first `sha256sums` entry to its checksum, both from
 `.github/workflows/ladybird.yml` runs on pushes that touch `ladybird/`: it opens Outlook in the
 AppImage under Xvfb and tries Microsoft's sign-in form, and builds, installs and launches this
 package on Arch. Screenshots go to the run's artifacts (and, as base64 JPEGs, into the log).
+
+## What works (tested 21 Dec 2026, Ladybird 2026.51.2)
+
+Tested in CI (Ubuntu 24.04 and Arch containers, Xvfb, CPU painting, no account):
+
+- The package builds, installs and launches on Arch; every bundled library resolves.
+- Outlook redirects to Microsoft's sign-in page, which renders correctly.
+- The sign-in form works: typing an address and pressing Enter looks the account up and moves
+  on to the password page (tried with a made-up outlook.com address).
+- Microsoft's sign-in script throws one JavaScript error (`[object RawNativeFunction] is not a
+  constructor` in `ConvergedLogin_PCore`), which didn't stop the form.
+
+Not tested, because it needs a real sign-in: your organisation's sign-in steps (MFA,
+Authenticator, conditional access that checks the browser) and Outlook's mail app itself after
+sign-in, which is the heavy part. Try it with your account and report what breaks.
+
+Known limits: no "app mode" (tab and address bars stay), no tray icon or desktop notifications
+from this launcher, no passkeys without a Secret Service (gnome-keyring/KeePassXC) running.
