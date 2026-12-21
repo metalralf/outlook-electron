@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # the publish job updates the Firefox edition prerelease
 
 jobs:
   firefox-edition:
@@ -121,3 +121,37 @@ jobs:
           name: outlook-firefox-arch-${{ github.sha }}
           if-no-files-found: error
           path: dist/*.pkg.tar.zst
+
+  # Every push to no-chromium refreshes one GitHub *prerelease* with the packages, so they can be
+  # installed with a plain download. It is never marked "latest" and doesn't touch main's releases.
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/no-chromium'
+    needs: [firefox-edition, arch]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Collect files
+        id: files
+        run: |
+          echo "version=$(cat firefox/VERSION)" >> "$GITHUB_OUTPUT"
+          mkdir -p release
+          find artifacts -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.tar.gz' -o -name '*.pkg.tar.zst' \) -exec cp {} release/ \;
+          (cd release && sha256sum * | tee SHA256SUMS)
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: firefox-edition-v${{ steps.files.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Firefox edition v${{ steps.files.outputs.version }} (preview, no Chromium)
+          prerelease: true
+          make_latest: false
+          body: |
+            Outlook for Linux with the Firefox (Gecko) engine you already have installed: no Chromium, ~25 KB packages.
+            Built from the `no-chromium` branch (${{ github.sha }}). See firefox/README.md there.
+
+            Arch: `curl -LO https://github.com/${{ github.repository }}/releases/download/firefox-edition-v${{ steps.files.outputs.version }}/outlook-firefox-${{ steps.files.outputs.version }}-1-any.pkg.tar.zst && sudo pacman -U ./outlook-firefox-${{ steps.files.outputs.version }}-1-any.pkg.tar.zst`
+          files: release/*
+          overwrite_files: true
