@@ -37,10 +37,18 @@ cargo tauri build      # release + .deb / .rpm / .AppImage in target/release/bun
 Every push to `main` builds `.deb`, `.rpm` and `.AppImage` on GitHub Actions; grab them from the
 run's **Artifacts**.
 
-To make a release: on GitHub go to **Releases > Draft a new release**, type a new tag such as
-`v0.2.0`, and publish. The workflow builds the packages and attaches them to that release
-(takes about 8 minutes). Release files get fixed names like `outlook-tauri_0.2.0_amd64.deb`, plus a
-`SHA256SUMS` file.
+To make a release: open the repo's **Actions** tab, pick **Release** on the left, click
+**Run workflow**, optionally type a version such as `0.2.0` (empty = the version in
+`src-tauri/tauri.conf.json`), and press the green button. About 8 minutes later the tag
+`v<version>` and a GitHub release exist, with these files attached:
+
+- `outlook-tauri_<version>_amd64.deb`
+- `outlook-tauri-<version>.x86_64.rpm`
+- `outlook-tauri_<version>_amd64.AppImage`
+- `SHA256SUMS`
+
+It refuses a version that's already been released. (Publishing a release by hand under
+**Releases > Draft a new release** still works too; the Build workflow attaches the files then.)
 
 ## Arch Linux (yay / makepkg)
 
