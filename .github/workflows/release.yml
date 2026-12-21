@@ -63,6 +63,9 @@ jobs:
       - name: Build .deb, .rpm and AppImage
         run: npx --yes @tauri-apps/cli@3.0.0-alpha.7 build
 
+      - name: Slim the .deb
+        run: packaging/slim-deb.sh src-tauri/target/release/bundle/deb/*.deb
+
       - name: Rename packages
         env:
           VERSION: ${{ steps.ver.outputs.version }}

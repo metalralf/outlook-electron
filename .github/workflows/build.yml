@@ -2,7 +2,9 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    # main: builds and auto-releases. claude/**: experiment branches, each published as a
+    # prerelease of its own (see "Publish the branch preview" below) so it can be tried out.
+    branches: [main, "claude/**"]
   pull_request:
   workflow_dispatch:
   # Publishing a release (GitHub website: Releases > Draft a new release) builds the
@@ -12,6 +14,10 @@ on:
 
 permissions:
   contents: write # needed to attach packages to releases
+
+env:
+  # This branch's preview release (tag preview-<name>), replaced on every push to the branch.
+  PREVIEW_NAME: slim-chromium
 
 jobs:
   linux:
@@ -54,6 +60,12 @@ jobs:
       - name: Build .deb, .rpm and AppImage
         run: npx --yes @tauri-apps/cli@3.0.0-alpha.7 build
 
+      # Drop the Chromium parts Outlook doesn't use and repack with xz (148 MB -> ~106 MB).
+      - name: Slim the .deb
+        run: |
+          packaging/slim-deb.sh src-tauri/target/release/bundle/deb/*.deb
+          dpkg-deb -c src-tauri/target/release/bundle/deb/*.deb | awk '{s+=$3} END {printf "installed: %.0f MB\n", s/1e6}'
+
       # Install the .deb and start it on a virtual display: catches packages that don't launch.
       - name: Smoke test the .deb
         run: |
@@ -86,7 +98,7 @@ jobs:
       # Fixed, space-free file names so download links (and the AUR PKGBUILD) are predictable:
       # outlook-tauri_<version>_amd64.deb / outlook-tauri-<version>.x86_64.rpm / outlook-tauri_<version>_amd64.AppImage
       - name: Rename packages for the release
-        if: github.event_name == 'release' || steps.rel.outputs.auto == 'true'
+        if: github.event_name == 'release' || steps.rel.outputs.auto == 'true' || (github.event_name == 'push' && github.ref != 'refs/heads/main')
         env:
           AUTO_VERSION: ${{ steps.rel.outputs.version }}
         run: |
@@ -112,3 +124,16 @@ jobs:
           name: v${{ steps.rel.outputs.version }}
           generate_release_notes: true
           files: release/*
+
+      # Pushes to experiment branches: (re)publish the prerelease preview-<PREVIEW_NAME> with
+      # this commit's packages, so the branch can be installed without digging into Actions.
+      - name: Publish the branch preview
+        if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="preview-$PREVIEW_NAME"
+          gh release delete "$tag" --cleanup-tag --yes 2>/dev/null || true
+          gh release create "$tag" release/* --prerelease --target "$GITHUB_SHA" \
+            --title "Preview: $PREVIEW_NAME (${GITHUB_SHA::7})" \
+            --notes "Test build of branch \`$GITHUB_REF_NAME\` at $GITHUB_SHA. Not a release."

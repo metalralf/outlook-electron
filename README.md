@@ -2,7 +2,8 @@
 
 Outlook on the web in its own desktop window, rendered by Chromium through Tauri's CEF runtime
 (Tauri 3, currently alpha). Up to v0.2.0 it used the system's WebKitGTK, which was small but too
-slow for Outlook; Chromium makes it as fast as Outlook in Chrome/Edge, at ~140 MB installed.
+slow for Outlook; Chromium makes it as fast as Outlook in Chrome/Edge, at a ~106 MB download
+(~315 MB installed, almost all of it Chromium's core library).
 
 ## What it does
 
@@ -24,6 +25,13 @@ npx @tauri-apps/cli@3.0.0-alpha.7 build   # .deb / .rpm / .AppImage in src-tauri
 ```
 
 ## Downloads / CI
+
+After `tauri build`, `packaging/slim-deb.sh` slims the `.deb`: it drops the Chromium parts
+Outlook never uses (SwiftShader software WebGL and its Vulkan loader, a WebKitGTK GStreamer
+plugin) and repacks with xz instead of gzip. CI runs it on every build.
+
+Pushes to `claude/*` experiment branches publish a **prerelease** (`preview-<name>`, replaced on
+each push) with that branch's packages, so a branch can be tried without merging it.
 
 Every push to `main` builds `.deb`, `.rpm` and `.AppImage` on GitHub Actions; grab them from the
 run's **Artifacts**.
