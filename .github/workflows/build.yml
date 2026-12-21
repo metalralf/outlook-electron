@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, cef]
   pull_request:
   workflow_dispatch:
   # Publishing a release (GitHub website: Releases > Draft a new release) builds the
@@ -15,8 +15,8 @@ permissions:
 
 jobs:
   linux:
-    # 22.04 keeps glibc old enough for the AppImage/.deb to run on most current distros.
-    runs-on: ubuntu-22.04
+    # 24.04: GTK 4 recent enough for the Tauri 3 / CEF runtime.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
 
@@ -38,7 +38,7 @@ jobs:
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+          sudo apt-get install -y libgtk-4-dev libnss3 libasound2t64 \
             librsvg2-dev libxdo-dev libssl-dev patchelf file
 
       - uses: dtolnay/rust-toolchain@stable
@@ -52,7 +52,7 @@ jobs:
           node-version: 22
 
       - name: Build .deb, .rpm and AppImage
-        run: npx --yes @tauri-apps/cli@^2 build
+        run: npx --yes @tauri-apps/cli@3.0.0-alpha.7 build
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4

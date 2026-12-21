@@ -1,10 +1,10 @@
-// Outlook for Linux: Outlook on the web in a Tauri window (system WebKitGTK, no bundled Chromium).
+// Outlook for Linux: Outlook on the web in a Tauri window, rendered by Chromium (CEF).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
-    webview::NewWindowResponse,
+    webview::{NewWindowResponse, PermissionKind, PermissionResponse},
     AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_opener::OpenerExt;
@@ -13,11 +13,6 @@ const MAIN: &str = "main";
 
 /// Work/school accounts. Override with OUTLOOK_URL, e.g. https://outlook.live.com/mail/ for personal accounts.
 const DEFAULT_URL: &str = "https://outlook.office.com/mail/";
-
-/// Outlook on the web treats WebKitGTK's own user agent as a "legacy browser" and serves the
-/// light version, so present as Firefox on Linux, which Microsoft lists as supported.
-const DEFAULT_USER_AGENT: &str =
-    "Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0";
 
 /// Domains that stay inside the app: Outlook itself, Microsoft sign-in, and Microsoft's CDNs.
 /// Everything else (links in emails, etc.) opens in the default browser.
@@ -89,77 +84,15 @@ fn toggle_main(app: &AppHandle) {
     }
 }
 
-/// Speed settings for WebKitGTK.
-/// - GPU rendering always on (OUTLOOK_GPU=auto lets WebKit decide, OUTLOOK_GPU=off forces CPU).
-/// - Animated "smooth" scrolling off: in WebKitGTK it adds noticeable lag to every wheel/keyboard
-///   scroll, which makes Outlook's long message lists feel sluggish. OUTLOOK_SMOOTH_SCROLLING=1
-///   turns it back on.
-#[cfg(target_os = "linux")]
-fn tune_webview(window: &WebviewWindow) -> tauri::Result<()> {
-    window.with_webview(|wv| {
-        use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
-        let Some(settings) = wv.inner().settings() else {
-            return;
-        };
-        let policy = match std::env::var("OUTLOOK_GPU").as_deref() {
-            Ok("auto") => HardwareAccelerationPolicy::OnDemand,
-            Ok("off") | Ok("never") | Ok("0") => HardwareAccelerationPolicy::Never,
-            _ => HardwareAccelerationPolicy::Always,
-        };
-        settings.set_hardware_acceleration_policy(policy);
-        settings.set_enable_smooth_scrolling(env_flag("OUTLOOK_SMOOTH_SCROLLING"));
-    })
-}
-
-#[cfg(not(target_os = "linux"))]
-fn tune_webview(_window: &WebviewWindow) -> tauri::Result<()> {
-    Ok(())
-}
-
-fn env_flag(name: &str) -> bool {
-    matches!(
-        std::env::var(name)
-            .as_deref()
-            .map(str::to_lowercase)
-            .as_deref(),
-        Ok("1") | Ok("true") | Ok("yes") | Ok("on")
-    )
-}
-
-/// Graphics workarounds that have to be set before WebKit starts. Must run before any thread
-/// is spawned (start of main).
-#[cfg(target_os = "linux")]
-fn graphics_env() {
-    let set_default = |key: &str, value: &str| {
-        if std::env::var_os(key).is_none() {
-            std::env::set_var(key, value);
-        }
-    };
-    // NVIDIA proprietary driver on Wayland: avoids the "Error 71" crash/freeze with no speed cost
-    // (recommended by Tauri's Linux graphics guide).
-    let nvidia = std::path::Path::new("/sys/module/nvidia").exists();
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
-    if nvidia && wayland {
-        set_default("__NV_DISABLE_EXPLICIT_SYNC", "1");
-    }
-    // Opt-in fallback for blank windows / flicker. Slower, so it is never on by default.
-    if env_flag("OUTLOOK_SAFE_GRAPHICS") {
-        set_default("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn graphics_env() {}
-
 /// Light/dark: follow the desktop's colour preference (the freedesktop portal setting that GNOME,
 /// KDE and others publish) and keep following it when it changes. WebKit maps the GTK dark
 /// preference to CSS `prefers-color-scheme`, which Outlook uses when its theme is set to follow
-/// the system. OUTLOOK_THEME=light / dark forces one.
+/// the system. (Chromium's own detection doesn't always see the desktop setting inside CEF.) OUTLOOK_THEME=light / dark forces one.
 #[cfg(target_os = "linux")]
 mod color_scheme {
-    use tauri::{AppHandle, Theme};
-    use webkit2gtk::gio::{self, prelude::*};
-    use webkit2gtk::glib::{Variant, VariantTy};
+    use gio::glib::{prelude::*, Variant, VariantTy};
+    use gio::prelude::*;
+    use tauri::{AppHandle, Manager, Theme};
 
     const PORTAL: &str = "org.freedesktop.portal.Desktop";
     const PATH: &str = "/org/freedesktop/portal/desktop";
@@ -222,16 +155,25 @@ mod color_scheme {
         let Some(settings) = gnome_settings() else {
             return;
         };
-        app.set_theme(gsettings_theme(&settings));
+        apply(&app, gsettings_theme(&settings));
         let app = app.clone();
-        settings.connect_changed(Some(KEY), move |s, _| app.set_theme(gsettings_theme(s)));
+        settings.connect_changed(Some(KEY), move |s, _| apply(&app, gsettings_theme(s)));
         std::mem::forget(settings);
+    }
+
+    /// Every window's web content follows it (the CEF runtime maps a window's theme to
+    /// Chromium's colour scheme; no theme means "follow the system").
+    fn apply(app: &AppHandle, theme: Option<Theme>) {
+        app.set_theme(theme);
+        for window in app.webview_windows().values() {
+            let _ = window.set_theme(theme);
+        }
     }
 
     pub fn follow(app: &AppHandle) {
         match std::env::var("OUTLOOK_THEME").as_deref() {
-            Ok("dark") => return app.set_theme(Some(Theme::Dark)),
-            Ok("light") => return app.set_theme(Some(Theme::Light)),
+            Ok("dark") => return apply(app, Some(Theme::Dark)),
+            Ok("light") => return apply(app, Some(Theme::Light)),
             _ => {}
         }
         let Ok(conn) = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>) else {
@@ -239,10 +181,11 @@ mod color_scheme {
         };
         // Portal answered: use it (it also covers KDE and others). Otherwise GNOME's setting.
         match read(&conn) {
-            Some(t) => app.set_theme(t),
+            Some(t) => apply(&app, t),
             None => return follow_gsettings(app),
         }
         let app = app.clone();
+        #[allow(deprecated)] // keeps the subscription for the life of the app
         conn.signal_subscribe(
             Some(PORTAL),
             Some(IFACE),
@@ -254,7 +197,7 @@ mod color_scheme {
                 let (ns, key) = (params.child_value(0), params.child_value(1));
                 if ns.str() == Some(NAMESPACE) && key.str() == Some(KEY) {
                     // "No preference" falls back to the GTK theme (None).
-                    app.set_theme(to_theme(&params.child_value(2)));
+                    apply(&app, to_theme(&params.child_value(2)));
                 }
             },
         );
@@ -268,58 +211,43 @@ mod color_scheme {
     pub fn follow(_app: &tauri::AppHandle) {}
 }
 
-/// Opens WebKit's own graphics report (is GPU rendering actually on?) in a separate window.
+/// Opens Chromium's own graphics report (is GPU rendering actually on?) in a separate window.
 fn open_gpu_info(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("gpu") {
         let _ = w.show();
         let _ = w.set_focus();
         return;
     }
-    let url: Url = "webkit://gpu".parse().expect("valid url");
+    let url: Url = "chrome://gpu".parse().expect("valid url");
     let _ = WebviewWindowBuilder::new(app, "gpu", WebviewUrl::External(url))
         .title("Outlook for Linux: graphics info")
         .inner_size(900.0, 700.0)
         .build();
 }
 
-/// WebKitGTK denies permission requests that nobody answers. Allow desktop notifications
-/// (new mail, calendar reminders) and nothing else.
-#[cfg(target_os = "linux")]
-fn allow_notifications(window: &WebviewWindow) -> tauri::Result<()> {
-    window.with_webview(|wv| {
-        use webkit2gtk::glib::prelude::*;
-        use webkit2gtk::{NotificationPermissionRequest, PermissionRequestExt, WebViewExt};
-        wv.inner().connect_permission_request(|_, request| {
-            if request.is::<NotificationPermissionRequest>() {
-                request.allow();
-                true
-            } else {
-                false
-            }
-        });
-    })
-}
-
-#[cfg(not(target_os = "linux"))]
-fn allow_notifications(_window: &WebviewWindow) -> tauri::Result<()> {
-    Ok(())
-}
-
 fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let start = std::env::var("OUTLOOK_URL").unwrap_or_else(|_| DEFAULT_URL.to_string());
     let start: Url = start.parse().expect("OUTLOOK_URL is not a valid URL");
-    let user_agent =
-        std::env::var("OUTLOOK_USER_AGENT").unwrap_or_else(|_| DEFAULT_USER_AGENT.to_string());
+    // Chromium is a browser Outlook supports, so its own user agent is used unless overridden.
+    let user_agent = std::env::var("OUTLOOK_USER_AGENT").ok();
 
     let nav_app = app.clone();
     let popup_app = app.clone();
     let title_app = app.clone();
 
-    let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(start))
+    let mut builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(start))
         .title("Outlook")
         .inner_size(1280.0, 860.0)
-        .min_inner_size(800.0, 560.0)
-        .user_agent(&user_agent)
+        .min_inner_size(800.0, 560.0);
+    if let Some(ua) = &user_agent {
+        builder = builder.user_agent(ua);
+    }
+    let window = builder
+        // New-mail and reminder notifications; anything else gets Chromium's default answer.
+        .on_permission_request(|_, kind| match kind {
+            PermissionKind::Notifications => PermissionResponse::Allow,
+            _ => PermissionResponse::Default,
+        })
         // Links that would leave Outlook/Microsoft sign-in go to the default browser.
         .on_navigation(move |url| {
             if is_internal(url) {
@@ -345,9 +273,6 @@ fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             }
         })
         .build()?;
-
-    allow_notifications(&window)?;
-    tune_webview(&window)?;
 
     // Closing the window hides it to the tray so new-mail notifications keep coming.
     let hide_handle = window.clone();
@@ -391,9 +316,13 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+#[tauri_runtime_cef::cef_entry_point]
 fn main() {
-    graphics_env();
+    let runtime = tauri_runtime_cef::Cef::default()
+        // Stay signed in to Outlook across restarts.
+        .persist_session_cookies(true);
     tauri::Builder::default()
+        .runtime(runtime)
         // Launching it again just brings the existing window forward.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main(app)
@@ -401,8 +330,8 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let handle = app.handle().clone();
-            color_scheme::follow(&handle);
             build_main_window(&handle)?;
+            color_scheme::follow(&handle);
             build_tray(&handle)?;
             Ok(())
         })

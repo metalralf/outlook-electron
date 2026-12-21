@@ -1,20 +1,21 @@
 [package]
 name = "outlook-tauri"
-version = "0.2.0"
-description = "Lightweight Outlook on the web wrapper for Linux, built with Tauri"
+version = "0.3.0"
+description = "Outlook on the web in a Chromium (CEF) desktop window for Linux, built with Tauri"
 edition = "2021"
 license = "MIT"
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "=3.0.0-alpha.5", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
-tauri-plugin-opener = "2"
-tauri-plugin-single-instance = "2"
+tauri = { version = "=3.0.0-alpha.7", default-features = false, features = ["tray-icon", "image-png"] }
+tauri-runtime-cef = "=3.0.0-alpha.8"
+tauri-plugin-opener = "=3.0.0-alpha.3"
+tauri-plugin-single-instance = "=3.0.0-alpha.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = { version = "2.0", features = ["v2_40"] }
+gio = "0.22"
 
 [profile.release]
 codegen-units = 1
