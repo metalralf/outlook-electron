@@ -1,0 +1,94 @@
+name: Ladybird
+
+# Experimental: how far does Outlook get in Ladybird? Downloads Ladybird's official Linux
+# AppImage, opens Outlook in it (window under Xvfb, and through Ladybird's WebDriver), and
+# uploads screenshots and logs. Separate from the Tauri build; never releases anything.
+on:
+  push:
+    branches: ['claude/**', 'ladybird/**']
+    paths: ['ladybird/**', '.github/workflows/ladybird.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  outlook-in-ladybird:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download Ladybird (official AppImage)
+        id: lb
+        run: |
+          curl -fsSL https://download.ladybird.org/releases.json -o releases.json || true
+          echo "::group::releases.json"; cat releases.json || true; echo; echo "::endgroup::"
+          url=$(jq -r '[.. | strings | select(test("Linux-x86_64\\.AppImage$"))][0] // empty' releases.json 2>/dev/null || true)
+          url=${url:-https://download.ladybird.org/linux/latest/ladybird-Linux-x86_64.AppImage}
+          echo "AppImage: $url"
+          curl -fL "$url" -o ladybird.AppImage
+          sha256sum ladybird.AppImage | tee ladybird.sha256
+          chmod +x ladybird.AppImage
+          ./ladybird.AppImage --appimage-extract >/dev/null
+          echo "::group::files"; find squashfs-root -maxdepth 3 -type f -perm -u+x | head -50; echo "::endgroup::"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "root=$PWD/squashfs-root" >> "$GITHUB_OUTPUT"
+
+      - name: Install Xvfb and ImageMagick
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb imagemagick libxcb-cursor0 libegl1 libgl1 libxkbcommon-x11-0 \
+            libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0 libxcb-image0 \
+            libxcb-render-util0 fonts-dejavu-core
+          # Ubuntu 24.04 blocks unprivileged user namespaces, which Ladybird's sandbox may need.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      - name: Ladybird version
+        run: |
+          root=${{ steps.lb.outputs.root }}
+          xvfb-run -a "$root/AppRun" --version 2>&1 | head -5 || true
+          ls "$root/usr/bin"
+
+      - name: Outlook in the Ladybird window (Chrome User-Agent, as the launcher uses)
+        run: |
+          mkdir -p out
+          xvfb-run -a -s "-screen 0 1280x800x24" \
+            ladybird/ci/gui-run.sh "${{ steps.lb.outputs.root }}/AppRun" out chrome-ua \
+            --user-agent-preset "Chrome Linux Desktop"
+
+      - name: Outlook in the Ladybird window (Ladybird's own User-Agent)
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" \
+            ladybird/ci/gui-run.sh "${{ steps.lb.outputs.root }}/AppRun" out ladybird-ua
+
+      - name: Microsoft sign-in through Ladybird's WebDriver
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          root=${{ steps.lb.outputs.root }}
+          wd=$(find "$root" -type f -perm -u+x -name 'WebDriver*' | head -1)
+          if [ -z "$wd" ]; then echo "No WebDriver in the AppImage" | tee out/webdriver-report.txt; exit 0; fi
+          export PATH="$root/usr/bin:$PATH"
+          xvfb-run -a -s "-screen 0 1280x800x24" bash -c "
+            '$wd' --port 4444 > out/webdriver-server.log 2>&1 & wdpid=\$!
+            sleep 3
+            python3 -I ladybird/ci/webdriver-run.py 4444 out
+            kill \$wdpid" || true
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Outlook in Ladybird"
+            echo "AppImage: ${{ steps.lb.outputs.url }}"; echo
+            echo '```'; cat ladybird.sha256 out/*.notes out/webdriver-report.txt 2>/dev/null; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: outlook-in-ladybird
+          path: |
+            out/
+            releases.json
+            ladybird.sha256

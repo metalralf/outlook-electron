@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Opens Outlook on the web in Ladybird, in a window with its own profile, so the sign-in
+# stays separate from any other Ladybird use and survives restarts.
+#
+# Settings (environment variables):
+#   LADYBIRD          the Ladybird binary to use (default: the copy bundled in
+#                     /opt/outlook-ladybird, then `ladybird` on PATH, then the Flatpak)
+#   OUTLOOK_URL       the page to open (default: Outlook for work/school accounts)
+#   OUTLOOK_UA        a Ladybird User-Agent preset, e.g. "Chrome Linux Desktop" (default),
+#                     or "none" for Ladybird's own User-Agent
+#   OUTLOOK_PROFILE   the profile directory (default: ~/.local/share/outlook-ladybird)
+set -euo pipefail
+
+url=${OUTLOOK_URL:-https://outlook.office.com/mail/}
+profile=${OUTLOOK_PROFILE:-${XDG_DATA_HOME:-$HOME/.local/share}/outlook-ladybird}
+ua=${OUTLOOK_UA:-Chrome Linux Desktop}
+
+if [[ -n ${LADYBIRD:-} ]]; then
+    cmd=("$LADYBIRD")
+elif [[ -x /opt/outlook-ladybird/ladybird/AppRun ]]; then
+    cmd=(/opt/outlook-ladybird/ladybird/AppRun)
+elif command -v ladybird >/dev/null; then
+    cmd=(ladybird)
+elif command -v Ladybird >/dev/null; then
+    cmd=(Ladybird)
+elif command -v flatpak >/dev/null && flatpak info org.ladybird.Ladybird >/dev/null 2>&1; then
+    cmd=(flatpak run org.ladybird.Ladybird)
+else
+    echo "outlook-ladybird: Ladybird isn't installed (see https://ladybird.org/download/)" >&2
+    exit 1
+fi
+
+mkdir -p "$profile"
+args=(--profile-path "$profile" --new-window)
+[[ $ua != none ]] && args+=(--user-agent-preset "$ua")
+
+exec "${cmd[@]}" "${args[@]}" "$@" "$url"

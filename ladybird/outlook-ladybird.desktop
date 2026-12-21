@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Outlook (Ladybird)
+GenericName=Email client
+Comment=Outlook on the web in Ladybird (experimental)
+Exec=outlook-ladybird
+Icon=outlook-ladybird
+Terminal=false
+Categories=Network;Email;
+Keywords=mail;email;outlook;office;ladybird;
