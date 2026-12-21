@@ -87,6 +87,8 @@ jobs:
     # every bundled library resolves, and opens Outlook through the installed launcher.
     runs-on: ubuntu-24.04
     container: archlinux:latest
+    permissions:
+      contents: write # publishes the package as a prerelease (never "latest")
     steps:
       - uses: actions/checkout@v5
       - name: Build and install the package
@@ -118,3 +120,20 @@ jobs:
         with:
           name: outlook-ladybird-arch-package
           path: out/
+      - name: Publish the package as a prerelease
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          pacman -S --noconfirm --needed github-cli
+          pkg=$(ls out/outlook-ladybird-*.pkg.tar.zst)
+          ver=$(bash -c 'source ladybird/PKGBUILD; echo "$pkgver-$pkgrel"')
+          tag="ladybird-$ver"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$pkg" --clobber
+          else
+            gh release create "$tag" "$pkg" --prerelease --latest=false --target "$GITHUB_SHA" \
+              --title "Outlook in Ladybird $ver (experimental)" \
+              --notes "Arch package: Outlook on the web in Ladybird (alpha $ver bundled). See ladybird/README.md on the branch. Install: curl -LO <asset URL> && sudo pacman -U ./$(basename "$pkg")"
+          fi
