@@ -85,9 +85,9 @@ fn toggle_main(app: &AppHandle) {
 }
 
 /// Light/dark: follow the desktop's colour preference (the freedesktop portal setting that GNOME,
-/// KDE and others publish) and keep following it when it changes. WebKit maps the GTK dark
-/// preference to CSS `prefers-color-scheme`, which Outlook uses when its theme is set to follow
-/// the system. (Chromium's own detection doesn't always see the desktop setting inside CEF.) OUTLOOK_THEME=light / dark forces one.
+/// KDE and others publish) and keep following it when it changes. The CEF runtime maps the
+/// window theme to Chromium's colour scheme, i.e. CSS `prefers-color-scheme`, which Outlook uses
+/// when its theme is set to follow the system. OUTLOOK_THEME=light / dark forces one.
 #[cfg(target_os = "linux")]
 mod color_scheme {
     use gio::glib::{prelude::*, Variant, VariantTy};

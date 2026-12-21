@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main, cef]
+    branches: [main]
   pull_request:
   workflow_dispatch:
   # Publishing a release (GitHub website: Releases > Draft a new release) builds the
