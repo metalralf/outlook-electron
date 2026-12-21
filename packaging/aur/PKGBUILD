@@ -13,8 +13,7 @@ conflicts=("$_pkgname")
 options=('!strip' '!debug')
 source=("${_pkgname}_${pkgver}_amd64.deb::$url/releases/download/v$pkgver/${_pkgname}_${pkgver}_amd64.deb"
         "LICENSE")
-# Run `updpkgsums` after a release is published to fill these in (the release also has SHA256SUMS).
-sha256sums=('SKIP'
+sha256sums=('0fd116de7e5045d115cc1cf59c4de90efab751e4cadbed20b1a636eb92e4a3cb'
             '4a6601ca097dd14257c09c67f2ab1d681b569222717598e471015cda8724adea')
 
 package() {
