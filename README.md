@@ -37,16 +37,19 @@ cargo tauri build      # release + .deb / .rpm / .AppImage in target/release/bun
 Every push to `main` builds `.deb`, `.rpm` and `.AppImage` on GitHub Actions; grab them from the
 run's **Artifacts**.
 
-To make a release: open the repo's **Actions** tab, pick **Release** on the left, click
-**Run workflow**, optionally type a version such as `0.2.0` (empty = the version in
-`src-tauri/tauri.conf.json`), and press the green button. About 8 minutes later the tag
-`v<version>` and a GitHub release exist, with these files attached:
+**Releases happen automatically.** When a push to `main` carries a version (in
+`src-tauri/tauri.conf.json`) that has no release yet, the Build run creates the tag `v<version>`
+and a GitHub release with these files attached:
 
 - `outlook-tauri_<version>_amd64.deb`
 - `outlook-tauri-<version>.x86_64.rpm`
 - `outlook-tauri_<version>_amd64.AppImage`
 - `SHA256SUMS`
 
+So to ship a new version, bump `version` in `src-tauri/tauri.conf.json` (and `src-tauri/Cargo.toml`)
+and push. Pushes that don't change the version just build.
+
+Manual fallback: **Actions > Release > Run workflow** releases any version you type in.
 It refuses a version that's already been released. (Publishing a release by hand under
 **Releases > Draft a new release** still works too; the Build workflow attaches the files then.)
 
