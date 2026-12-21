@@ -1,7 +1,7 @@
 name: Ladybird
 
 # Experimental: how far does Outlook get in Ladybird? Downloads Ladybird's official Linux
-# AppImage, opens Outlook in it (window under Xvfb, and through Ladybird's WebDriver), and
+# AppImage, opens Outlook in its window under Xvfb, tries the sign-in form, and
 # uploads screenshots and logs. Separate from the Tauri build; never releases anything.
 on:
   push:
@@ -55,35 +55,14 @@ jobs:
       - name: Outlook in the Ladybird window (Chrome User-Agent, as the launcher uses)
         run: |
           mkdir -p out
-          xvfb-run -a -s "-screen 0 1280x800x24" ladybird/ci/gui-run.sh out chrome-ua \
+          TYPE_EMAIL=nobody@example.com xvfb-run -a -s "-screen 0 1280x800x24" ladybird/ci/gui-run.sh out chrome-ua \
             "${{ steps.lb.outputs.root }}/AppRun" --profile-path "$(mktemp -d)" --log-all-js-exceptions \
             --user-agent-preset "Chrome Linux Desktop"
 
       - name: Outlook in the Ladybird window (Ladybird's own User-Agent)
         run: |
-          xvfb-run -a -s "-screen 0 1280x800x24" ladybird/ci/gui-run.sh out ladybird-ua \
+          TYPE_EMAIL=someone@outlook.com xvfb-run -a -s "-screen 0 1280x800x24" ladybird/ci/gui-run.sh out ladybird-ua \
             "${{ steps.lb.outputs.root }}/AppRun" --profile-path "$(mktemp -d)" --log-all-js-exceptions
-
-      - name: Microsoft sign-in through Ladybird's WebDriver
-        continue-on-error: true
-        timeout-minutes: 8
-        run: |
-          root=${{ steps.lb.outputs.root }}
-          wd=$(find "$root" -type f -perm -u+x \( -name 'ladybird-driver' -o -name 'WebDriver' \) | head -1)
-          if [ -z "$wd" ]; then echo "No WebDriver in the AppImage" | tee out/webdriver-report.txt; exit 0; fi
-          export PATH="$root/usr/bin:$PATH"
-          xvfb-run -a -s "-screen 0 1280x800x24" bash -c "
-            '$wd' --port 4444 > out/webdriver-server.log 2>&1 & wdpid=\$!
-            sleep 3
-            python3 -I ladybird/ci/webdriver-run.py 4444 out
-            kill \$wdpid" || true
-          tail -30 out/webdriver-server.log || true
-          for f in out/wd-*.png; do
-            [ -e "$f" ] || continue
-            echo "--- jpeg $(basename "$f" .png) ---"
-            convert "$f" -resize 960x -quality 55 jpg:- | base64 -w0; echo
-            echo "--- end ---"
-          done
 
       - name: Summary
         if: always()
@@ -91,7 +70,7 @@ jobs:
           {
             echo "### Outlook in Ladybird"
             echo "AppImage: ${{ steps.lb.outputs.url }}"; echo
-            echo '```'; cat ladybird.sha256 out/*.notes out/webdriver-report.txt 2>/dev/null || true; echo '```'
+            echo '```'; cat ladybird.sha256 out/*.notes 2>/dev/null || true; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
@@ -112,7 +91,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Build and install the package
         run: |
-          pacman -Syu --noconfirm --needed base-devel xorg-server-xvfb imagemagick xdotool ttf-dejavu
+          pacman -Syu --noconfirm --needed base-devel xorg-server-xvfb imagemagick libjpeg-turbo xdotool ttf-dejavu
           useradd -m builder
           cp -r ladybird /home/builder/pkg && chown -R builder /home/builder/pkg
           pacman -S --noconfirm --needed $(bash -c 'source ladybird/PKGBUILD; echo "${depends[@]}"')
