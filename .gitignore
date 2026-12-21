@@ -3,3 +3,6 @@ outlook-electron/src/
 outlook-electron/pkg/
 outlook-electron/*.pkg.tar.*
 outlook-electron/*.log
+node_modules/
+outlook-electron/node_modules/
+outlook-electron/dist/

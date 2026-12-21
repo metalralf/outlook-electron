@@ -1,9 +1,22 @@
 {
   "name": "outlook-electron",
   "productName": "Outlook",
-  "version": "0.4.0",
-  "description": "Outlook on the web in a desktop window, on the system's shared Electron",
+  "version": "0.5.0",
+  "description": "Outlook on the web in a desktop window",
   "main": "main.js",
   "license": "MIT",
-  "private": true
+  "private": true,
+  "author": {
+    "name": "Rudolf Kapitány",
+    "email": "metalralf@users.noreply.github.com"
+  },
+  "homepage": "https://github.com/metalralf/outlook-tauri",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "44.13.3",
+    "electron-builder": "26.18.0"
+  }
 }

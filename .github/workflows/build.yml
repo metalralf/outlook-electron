@@ -1,6 +1,8 @@
-name: Build (Arch package, system Electron)
+name: Build (Arch package + Windows, macOS, Linux installers)
 
-# Builds the Arch package in an Arch Linux container and checks it starts. No releases from here.
+# Arch: a tiny package on the system Electron, built and smoke-tested in an Arch container.
+# Windows / macOS / other Linux: installers that carry their own Electron (electron-builder).
+# Pushes publish everything as a GitHub prerelease, once per version. Never touches main's releases.
 on:
   push:
     branches-ignore: [main]
@@ -30,6 +32,8 @@ jobs:
           pacman -Qip out/*.pkg.tar.zst
           pacman -Qlp out/*.pkg.tar.zst
           echo "Package file size:"; du -h out/*.pkg.tar.zst
+          (cd outlook-electron && tar -czf ../out/outlook-electron-pkgbuild.tar.gz \
+            PKGBUILD main.js package.json icon.png outlook-electron.sh outlook-electron.desktop LICENSE)
 
       - name: Install it with the system Electron and start it on a virtual display
         run: |
@@ -46,58 +50,116 @@ jobs:
           # 124 = still running when the timeout stopped it, which is what we want.
           if [ "$code" != 124 ]; then echo "::error::App exited early with code $code"; exit 1; fi
 
-      # Download from the run's Artifacts. Install either way:
-      #   sudo pacman -U outlook-electron-*.pkg.tar.zst
-      #   or, in the PKGBUILD folder: yay -Bi .
-      - name: Upload the package
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: outlook-electron-package
+          name: arch
           if-no-files-found: error
-          path: out/*.pkg.tar.zst
+          path: out/*
 
-      - name: Upload the PKGBUILD folder
-        uses: actions/upload-artifact@v4
+  installers:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            flag: --linux
+          - os: windows-latest
+            flag: --win
+          - os: macos-latest
+            flag: --mac
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: outlook-electron
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
         with:
-          name: outlook-electron-pkgbuild
-          if-no-files-found: error
-          path: outlook-electron/
+          node-version: 22
+          cache: npm
+          cache-dependency-path: outlook-electron/package-lock.json
 
-      # Pushes to this branch publish the package as a GitHub prerelease, tagged
-      # electron-v<pkgver>, once per version (bump pkgver in the PKGBUILD for a new one).
-      # Marked prerelease and never "latest", so main's releases stay as they are.
-      - name: Publish the prerelease (once per version)
+      - name: Tools for the .rpm
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm
+
+      - run: npm ci
+
+      - name: Build installers
+        run: npx electron-builder ${{ matrix.flag }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+      - name: Sizes
+        run: ls -la dist | grep -E '\.(exe|dmg|AppImage|deb|rpm)$'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ runner.os }}
+          if-no-files-found: error
+          path: |
+            outlook-electron/dist/*.exe
+            outlook-electron/dist/*.dmg
+            outlook-electron/dist/*.AppImage
+            outlook-electron/dist/*.deb
+            outlook-electron/dist/*.rpm
+
+  prerelease:
+    needs: [arch, installers]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
+      # Tag electron-v<pkgver>-<pkgrel>; bump pkgver (PKGBUILD) and version (package.json) for a new one.
+      - name: Is this version released yet?
         id: pre
-        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           pkgver=$(sed -n 's/^pkgver=//p' outlook-electron/PKGBUILD)
           pkgrel=$(sed -n 's/^pkgrel=//p' outlook-electron/PKGBUILD)
           tag="electron-v$pkgver-$pkgrel"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "ver=$pkgver-$pkgrel" >> "$GITHUB_OUTPUT"
-          code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GITHUB_TOKEN" \
-            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$tag")
-          if [ "$code" = 404 ]; then echo "new=true" >> "$GITHUB_OUTPUT"; else echo "$tag already released"; fi
-          (cd outlook-electron && tar -czf ../out/outlook-electron-pkgbuild.tar.gz --exclude='src' --exclude='pkg' --exclude='*.pkg.tar.*' .)
-          (cd out && sha256sum * | tee SHA256SUMS)
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+          echo "ver=$pkgver" >> "$GITHUB_OUTPUT"
+          echo "arch=$pkgver-$pkgrel" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$tag already released"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+          (cd out && ls -la && sha256sum * | tee SHA256SUMS)
 
       - uses: softprops/action-gh-release@v2
         if: steps.pre.outputs.new == 'true'
         with:
           tag_name: ${{ steps.pre.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: Outlook (shared Electron) ${{ steps.pre.outputs.tag }}
+          name: Outlook desktop ${{ steps.pre.outputs.tag }}
           prerelease: true
           make_latest: false
-          body: |
-            Outlook on the web on Arch's shared system `electron` package.
-
-            Install (pulls in Arch's `electron`). Download first: pacman refuses a URL without a .sig file.
-            ```
-            curl -LO https://github.com/${{ github.repository }}/releases/download/${{ steps.pre.outputs.tag }}/outlook-electron-${{ steps.pre.outputs.ver }}-any.pkg.tar.zst
-            sudo pacman -U ./outlook-electron-*-any.pkg.tar.zst
-            ```
-            Or unpack `outlook-electron-pkgbuild.tar.gz` and run `yay -Bi .` in it.
           files: out/*
+          body: |
+            Outlook on the web in its own window, for Arch, other Linux distros, Windows and macOS.
+
+            **Arch** (tiny package, runs on Arch's shared `electron`). Download first, then install the file:
+            ```
+            curl -LO https://github.com/${{ github.repository }}/releases/download/${{ steps.pre.outputs.tag }}/outlook-electron-${{ steps.pre.outputs.arch }}-any.pkg.tar.zst
+            sudo pacman -U ./outlook-electron-${{ steps.pre.outputs.arch }}-any.pkg.tar.zst
+            ```
+
+            **Windows:** `outlook-electron-${{ steps.pre.outputs.ver }}-windows-x64-setup.exe` installs for your user only, no admin rights needed.
+            Or `outlook-electron-${{ steps.pre.outputs.ver }}-windows-x64-portable.exe` runs without installing.
+            It isn't code-signed, so SmartScreen may warn: More info > Run anyway.
+
+            **macOS:** `outlook-electron-${{ steps.pre.outputs.ver }}-macos.dmg` (Intel and Apple silicon). Drag Outlook to Applications.
+            It isn't notarized, so the first start is blocked: open System Settings > Privacy & Security and click Open Anyway.
+
+            **Other Linux:** `.AppImage` (any distro: chmod +x, then run), `.deb` (Debian/Ubuntu) or `.rpm` (Fedora/openSUSE).

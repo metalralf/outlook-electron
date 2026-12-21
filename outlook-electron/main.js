@@ -1,4 +1,5 @@
-// Outlook for Linux: Outlook on the web in a window of the system's shared Electron.
+// Outlook desktop: Outlook on the web in an Electron window. On Arch it runs on the system's
+// shared Electron; on Windows, macOS and other Linux distros it ships with its own.
 'use strict';
 
 const { app, BrowserWindow, Menu, Tray, nativeImage, nativeTheme, session, shell } = require('electron');
@@ -6,6 +7,8 @@ const { spawn, execFile } = require('node:child_process');
 const path = require('node:path');
 
 app.setName('outlook-electron');
+// Windows shows notifications only for an app ID that matches the installer's shortcut.
+if (process.platform === 'win32') app.setAppUserModelId('dev.local.outlook-electron');
 
 /** Work/school accounts. Override with OUTLOOK_URL, e.g. https://outlook.live.com/mail/ for personal accounts. */
 const START_URL = process.env.OUTLOOK_URL || 'https://outlook.office.com/mail/';
@@ -69,7 +72,9 @@ function openExternal(url) {
 // Microsoft checks the browser: present plain Chrome, without Electron's and the app's own tokens.
 app.userAgentFallback =
   process.env.OUTLOOK_USER_AGENT ||
-  app.userAgentFallback.replace(/ (Electron|outlook-electron)\/\S+/g, '');
+  app.userAgentFallback
+    .replace(/ Electron\/\S+/, '')
+    .replace(/(\(KHTML, like Gecko\))(?: \S+)*? (Chrome\/)/, '$1 $2');
 
 let mainWindow = null;
 let tray = null;
@@ -184,7 +189,8 @@ function createMainWindow() {
 }
 
 function createTray() {
-  tray = new Tray(ICON.resize({ width: 32, height: 32 }));
+  const size = process.platform === 'darwin' ? 18 : 32;
+  tray = new Tray(ICON.resize({ width: size, height: size }));
   tray.setToolTip('Outlook');
   tray.setContextMenu(
     Menu.buildFromTemplate([
@@ -224,6 +230,8 @@ function applyTheme(theme) {
 function followColorScheme() {
   const forced = process.env.OUTLOOK_THEME;
   if (forced === 'dark' || forced === 'light') return applyTheme(forced);
+  // Windows and macOS: Electron follows the system setting by itself.
+  if (process.platform !== 'linux') return;
 
   const read = (method, next) =>
     execFile(
@@ -259,6 +267,8 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', showMain);
+  // macOS: clicking the Dock icon brings the hidden window back.
+  app.on('activate', showMain);
   app.on('before-quit', () => (quitting = true));
   // The window hides instead of closing, so the app lives on in the tray.
   app.on('window-all-closed', () => {});

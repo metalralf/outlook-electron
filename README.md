@@ -1,9 +1,12 @@
-# Outlook for Linux (shared Electron edition)
+# Outlook desktop (Electron edition)
 
 Outlook on the web in its own desktop window, running on **Arch's system `electron` package**
 instead of carrying its own Chromium. The package itself is just the app's few files (about
 50 KB); Chromium comes from the `electron` package, which pacman keeps updated and which every
 other app built on the same Electron version shares.
+
+For **Windows, macOS and other Linux distros** there are ordinary installers that carry their
+own Electron: see [Other platforms](#other-platforms).
 
 This branch is the Electron variant of the app. The Tauri + bundled-Chromium (CEF) version lives
 on `main`.
@@ -26,8 +29,8 @@ Download the package from the newest `electron-v…` prerelease on the Releases 
 the downloaded file (pacman won't install straight from the URL, since there's no `.sig` file):
 
 ```bash
-curl -LO https://github.com/metalralf/outlook-tauri/releases/download/electron-v0.4.0-1/outlook-electron-0.4.0-1-any.pkg.tar.zst
-sudo pacman -U ./outlook-electron-0.4.0-1-any.pkg.tar.zst
+curl -LO https://github.com/metalralf/outlook-tauri/releases/download/electron-v0.5.0-1/outlook-electron-0.5.0-1-any.pkg.tar.zst
+sudo pacman -U ./outlook-electron-0.5.0-1-any.pkg.tar.zst
 ```
 
 ### Build it yourself (yay / makepkg)
@@ -51,6 +54,21 @@ yours already uses, set `_electron=electron39` (for example) at the top of the P
 Chromium flags (e.g. `--ozone-platform=wayland`) go in `~/.config/electron-flags.conf`, which
 Arch's electron launcher reads (`electron39-flags.conf` for `electron39`, and so on).
 
+## Other platforms
+
+Every prerelease tagged `electron-v…` on the Releases page carries:
+
+| Platform | File | Notes |
+|---|---|---|
+| Windows | `outlook-electron-<version>-windows-x64-setup.exe` | Installs for your user only, no admin rights. Not code-signed: SmartScreen may warn (More info > Run anyway). |
+| Windows | `outlook-electron-<version>-windows-x64-portable.exe` | Runs without installing. |
+| macOS | `outlook-electron-<version>-macos.dmg` | Intel and Apple silicon. Not notarized: allow it once under System Settings > Privacy & Security > Open Anyway. |
+| Any Linux | `outlook-electron-<version>-linux-x86_64.AppImage` | `chmod +x`, then run. |
+| Debian/Ubuntu | `outlook-electron-<version>-linux-amd64.deb` | `sudo apt install ./<file>` |
+| Fedora/openSUSE | `outlook-electron-<version>-linux-x86_64.rpm` | `sudo dnf install ./<file>` |
+
+To build them yourself: `cd outlook-electron && npm ci && npx electron-builder` (for the OS you're on).
+
 ## Settings (environment variables)
 
 | Variable | What it does | Default |
@@ -73,9 +91,11 @@ acceleration is on.
 
 ## CI
 
-Every push to a branch other than `main` builds the Arch package in an Arch Linux container,
-installs it together with Arch's `electron`, starts it on a virtual display, and uploads the
-package and the PKGBUILD folder as artifacts. It never creates releases.
+Every push to a branch other than `main` builds the Arch package in an Arch Linux container
+(installs it with Arch's `electron` and starts it on a virtual display), builds the Windows, macOS
+and Linux installers, and publishes them all as a GitHub prerelease `electron-v<pkgver>-<pkgrel>`
+when that version has no release yet. To ship a new one, bump `pkgver` in the PKGBUILD and
+`version` in `package.json`. It never touches the releases from `main`.
 
 ## Known limits
 
