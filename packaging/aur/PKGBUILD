@@ -1,0 +1,25 @@
+# Maintainer: Rudolf Kapitány <metalralf at users dot noreply dot github dot com>
+pkgname=outlook-tauri-bin
+_pkgname=outlook-tauri
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Outlook on the web in a lightweight desktop window (Tauri + WebKitGTK, no bundled Chromium)"
+arch=('x86_64')
+url="https://github.com/metalralf/outlook-tauri"
+license=('MIT')
+depends=('webkit2gtk-4.1' 'gtk3' 'libayatana-appindicator' 'hicolor-icon-theme')
+provides=("$_pkgname")
+conflicts=("$_pkgname")
+options=('!strip' '!debug')
+source=("${_pkgname}_${pkgver}_amd64.deb::$url/releases/download/v$pkgver/${_pkgname}_${pkgver}_amd64.deb"
+        "LICENSE")
+# Run `updpkgsums` after a release is published to fill these in (the release also has SHA256SUMS).
+sha256sums=('SKIP'
+            '4a6601ca097dd14257c09c67f2ab1d681b569222717598e471015cda8724adea')
+
+package() {
+  # makepkg already split the .deb; unpack its payload as-is
+  # (binary in /usr/bin, .desktop entry and icons in /usr/share).
+  tar -xf data.tar.* -C "$pkgdir"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

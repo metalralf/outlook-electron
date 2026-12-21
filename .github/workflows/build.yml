@@ -49,11 +49,20 @@ jobs:
             src-tauri/target/release/bundle/rpm/*.rpm
             src-tauri/target/release/bundle/appimage/*.AppImage
 
+      # Fixed, space-free file names so download links (and the AUR PKGBUILD) are predictable:
+      # outlook-tauri_<version>_amd64.deb / outlook-tauri-<version>.x86_64.rpm / outlook-tauri_<version>_amd64.AppImage
+      - name: Rename packages for the release
+        if: github.event_name == 'release'
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p release
+          cp src-tauri/target/release/bundle/deb/*.deb "release/outlook-tauri_${version}_amd64.deb"
+          cp src-tauri/target/release/bundle/rpm/*.rpm "release/outlook-tauri-${version}.x86_64.rpm"
+          cp src-tauri/target/release/bundle/appimage/*.AppImage "release/outlook-tauri_${version}_amd64.AppImage"
+          (cd release && sha256sum * | tee SHA256SUMS)
+
       - name: Attach packages to the release
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            src-tauri/target/release/bundle/deb/*.deb
-            src-tauri/target/release/bundle/rpm/*.rpm
-            src-tauri/target/release/bundle/appimage/*.AppImage
+          files: release/*

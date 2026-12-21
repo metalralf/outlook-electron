@@ -39,7 +39,25 @@ run's **Artifacts**.
 
 To make a release: on GitHub go to **Releases > Draft a new release**, type a new tag such as
 `v0.2.0`, and publish. The workflow builds the packages and attaches them to that release
-(takes about 8 minutes).
+(takes about 8 minutes). Release files get fixed names like `outlook-tauri_0.2.0_amd64.deb`, plus a
+`SHA256SUMS` file.
+
+## Arch Linux (yay / makepkg)
+
+`packaging/aur/` has a PKGBUILD for **outlook-tauri-bin**, which repackages the `.deb` from a
+GitHub release. Once a release exists:
+
+```bash
+cd packaging/aur
+updpkgsums          # fills in the .deb checksum (from pacman-contrib)
+yay -Bi .           # or: makepkg -si
+```
+
+While this repo is private the download link needs a login, so first save
+`outlook-tauri_<version>_amd64.deb` from the release page into `packaging/aur/`; makepkg then uses
+that file instead of downloading it.
+
+When it's on the AUR it'll just be `yay -S outlook-tauri-bin`.
 
 ## Settings (environment variables)
 
