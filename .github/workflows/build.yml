@@ -1,114 +1,61 @@
-name: Build
+name: Build (Arch package, system Electron)
 
+# Builds the Arch package in an Arch Linux container and checks it starts. No releases from here.
 on:
   push:
-    branches: [main]
+    branches-ignore: [main]
   pull_request:
   workflow_dispatch:
-  # Publishing a release (GitHub website: Releases > Draft a new release) builds the
-  # packages and attaches them to that release.
-  release:
-    types: [published]
-
-permissions:
-  contents: write # needed to attach packages to releases
 
 jobs:
-  linux:
-    # 24.04: GTK 4 recent enough for the Tauri 3 / CEF runtime.
+  arch:
     runs-on: ubuntu-24.04
+    container: archlinux:base-devel
     steps:
       - uses: actions/checkout@v5
 
-      # On a push to main: if the version in tauri.conf.json has no release yet, this run
-      # creates the tag + release. Otherwise it only builds. Bump the version to release.
-      - name: Decide whether this push makes a release
-        id: rel
+      - name: Build the package with makepkg
         run: |
-          version=$(jq -r .version src-tauri/tauri.conf.json)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ] \
-             && ! git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
-            echo "auto=true" >> "$GITHUB_OUTPUT"
-            echo "v$version isn't released yet: this run will release it."
-          else
-            echo "auto=false" >> "$GITHUB_OUTPUT"
-          fi
+          pacman -Syu --noconfirm --needed glib2 libnotify xdg-utils hicolor-icon-theme
+          useradd -m builder
+          cp -r outlook-electron /home/builder/pkg
+          chown -R builder /home/builder/pkg
+          # Dependencies are installed later for the smoke test; makepkg only packs files here.
+          su builder -c 'cd ~/pkg && makepkg --nodeps --noconfirm'
+          mkdir -p out
+          cp /home/builder/pkg/*.pkg.tar.zst out/
+          pacman -Qip out/*.pkg.tar.zst
+          pacman -Qlp out/*.pkg.tar.zst
+          echo "Package file size:"; du -h out/*.pkg.tar.zst
 
-      - name: Install Linux build dependencies
+      - name: Install it with the system Electron and start it on a virtual display
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libnss3 libasound2t64 \
-            librsvg2-dev libxdo-dev libssl-dev patchelf file
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-
-      - name: Build .deb, .rpm and AppImage
-        run: npx --yes @tauri-apps/cli@3.0.0-alpha.7 build
-
-      # Install the .deb and start it on a virtual display: catches packages that don't launch.
-      - name: Smoke test the .deb
-        run: |
-          deb=$(ls src-tauri/target/release/bundle/deb/*.deb)
-          dpkg-deb -f "$deb" Depends
-          dpkg-deb -c "$deb" | awk '{print $6}' | grep -v '/$' | head -60
-          sudo apt-get install -y "./$deb" xvfb dbus-x11 > /dev/null
-          # Shared libraries the app and Chromium need (to keep the Arch PKGBUILD's depends right).
-          for f in /usr/bin/outlook-tauri $(dpkg -L "$(dpkg-deb -f "$deb" Package)" | grep '\.so$'); do
-            objdump -p "$f" 2>/dev/null | awk '/NEEDED/ {print $2}'
-          done | sort -u | tr '\n' ' '; echo
+          pacman -S --noconfirm --needed xorg-server-xvfb dbus
+          pacman -U --noconfirm out/*.pkg.tar.zst   # pulls in Arch's electron
+          pacman -Q | grep -E "^electron"
+          echo "Installed size of the app itself:"; pacman -Qi outlook-electron | grep 'Installed Size'
           set +e
-          OUTLOOK_URL=https://example.com/ timeout 30 dbus-run-session -- xvfb-run -a outlook-tauri > smoke.log 2>&1
+          # --no-sandbox: Chromium's sandbox can't start inside the CI container.
+          su builder -c 'OUTLOOK_URL=https://example.com/ timeout 30 dbus-run-session -- xvfb-run -a outlook-electron --no-sandbox' > smoke.log 2>&1
           code=$?
           set -e
           tail -40 smoke.log
           # 124 = still running when the timeout stopped it, which is what we want.
           if [ "$code" != 124 ]; then echo "::error::App exited early with code $code"; exit 1; fi
 
-      - name: Upload build artifacts
+      # Download from the run's Artifacts. Install either way:
+      #   sudo pacman -U outlook-electron-*.pkg.tar.zst
+      #   or, in the PKGBUILD folder: yay -Bi .
+      - name: Upload the package
         uses: actions/upload-artifact@v4
         with:
-          name: outlook-for-linux-${{ github.sha }}
+          name: outlook-electron-package
           if-no-files-found: error
-          path: |
-            src-tauri/target/release/bundle/deb/*.deb
-            src-tauri/target/release/bundle/rpm/*.rpm
-            src-tauri/target/release/bundle/appimage/*.AppImage
+          path: out/*.pkg.tar.zst
 
-      # Fixed, space-free file names so download links (and the AUR PKGBUILD) are predictable:
-      # outlook-tauri_<version>_amd64.deb / outlook-tauri-<version>.x86_64.rpm / outlook-tauri_<version>_amd64.AppImage
-      - name: Rename packages for the release
-        if: github.event_name == 'release' || steps.rel.outputs.auto == 'true'
-        env:
-          AUTO_VERSION: ${{ steps.rel.outputs.version }}
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = "release" ]; then version="${GITHUB_REF_NAME#v}"; else version="$AUTO_VERSION"; fi
-          mkdir -p release
-          cp src-tauri/target/release/bundle/deb/*.deb "release/outlook-tauri_${version}_amd64.deb"
-          cp src-tauri/target/release/bundle/rpm/*.rpm "release/outlook-tauri-${version}.x86_64.rpm"
-          cp src-tauri/target/release/bundle/appimage/*.AppImage "release/outlook-tauri_${version}_amd64.AppImage"
-          (cd release && sha256sum * | tee SHA256SUMS)
-
-      - name: Attach packages to the release
-        if: github.event_name == 'release'
-        uses: softprops/action-gh-release@v2
+      - name: Upload the PKGBUILD folder
+        uses: actions/upload-artifact@v4
         with:
-          files: release/*
-
-      - name: Create the tag and release
-        if: steps.rel.outputs.auto == 'true'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.rel.outputs.version }}
-          target_commitish: ${{ github.sha }}
-          name: v${{ steps.rel.outputs.version }}
-          generate_release_notes: true
-          files: release/*
+          name: outlook-electron-pkgbuild
+          if-no-files-found: error
+          path: outlook-electron/

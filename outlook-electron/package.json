@@ -1,0 +1,9 @@
+{
+  "name": "outlook-electron",
+  "productName": "Outlook",
+  "version": "0.4.0",
+  "description": "Outlook on the web in a desktop window, on the system's shared Electron",
+  "main": "main.js",
+  "license": "MIT",
+  "private": true
+}

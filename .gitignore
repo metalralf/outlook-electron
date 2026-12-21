@@ -1,3 +1,5 @@
-src-tauri/target/
-src-tauri/gen/
-node_modules/
+# makepkg output
+outlook-electron/src/
+outlook-electron/pkg/
+outlook-electron/*.pkg.tar.*
+outlook-electron/*.log
