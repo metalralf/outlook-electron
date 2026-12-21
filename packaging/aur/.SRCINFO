@@ -15,7 +15,7 @@ pkgbase = outlook-tauri-bin
 	options = !debug
 	source = outlook-tauri_0.2.0_amd64.deb::https://github.com/metalralf/outlook-tauri/releases/download/v0.2.0/outlook-tauri_0.2.0_amd64.deb
 	source = LICENSE
-	sha256sums = SKIP
+	sha256sums = 913b17a5c12b3f715fa7a1b4a83f420ee0a2f64e5e71724478fc871e0b513ba7
 	sha256sums = 4a6601ca097dd14257c09c67f2ab1d681b569222717598e471015cda8724adea
 
 pkgname = outlook-tauri-bin

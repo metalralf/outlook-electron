@@ -13,7 +13,7 @@ conflicts=("$_pkgname")
 options=('!strip' '!debug')
 source=("${_pkgname}_${pkgver}_amd64.deb::$url/releases/download/v$pkgver/${_pkgname}_${pkgver}_amd64.deb"
         "LICENSE")
-sha256sums=('SKIP'
+sha256sums=('913b17a5c12b3f715fa7a1b4a83f420ee0a2f64e5e71724478fc871e0b513ba7'
             '4a6601ca097dd14257c09c67f2ab1d681b569222717598e471015cda8724adea')
 
 package() {

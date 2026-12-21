@@ -118,7 +118,10 @@ fn tune_webview(_window: &WebviewWindow) -> tauri::Result<()> {
 
 fn env_flag(name: &str) -> bool {
     matches!(
-        std::env::var(name).as_deref().map(str::to_lowercase).as_deref(),
+        std::env::var(name)
+            .as_deref()
+            .map(str::to_lowercase)
+            .as_deref(),
         Ok("1") | Ok("true") | Ok("yes") | Ok("on")
     )
 }
@@ -366,7 +369,11 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&toggle, &reload, &gpu, &quit])?;
 
     TrayIconBuilder::with_id("tray")
-        .icon(app.default_window_icon().cloned().expect("missing app icon"))
+        .icon(
+            app.default_window_icon()
+                .cloned()
+                .expect("missing app icon"),
+        )
         .tooltip("Outlook")
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -388,7 +395,9 @@ fn main() {
     graphics_env();
     tauri::Builder::default()
         // Launching it again just brings the existing window forward.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main(app)
+        }))
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let handle = app.handle().clone();
