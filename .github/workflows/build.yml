@@ -9,6 +9,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write # publish the test prerelease below
+
 jobs:
   arch:
     runs-on: ubuntu-24.04
@@ -48,6 +51,22 @@ jobs:
           name: outlook-native-arch-${{ github.sha }}
           if-no-files-found: error
           path: packaging/arch/*.pkg.tar.zst
+
+      # Test builds of this branch go to a prerelease (never marked "latest", main untouched),
+      # so the package has a plain download link.
+      - name: Publish to the outlook-native prerelease
+        if: github.ref == 'refs/heads/claude/project-thread-rh9hgo'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: outlook-native-v0.1.0
+          target_commitish: ${{ github.sha }}
+          name: Outlook Native 0.1.0 (test build)
+          prerelease: true
+          make_latest: false
+          body: |
+            Native Microsoft 365 mail client (Microsoft Graph). Test build from branch claude/project-thread-rh9hgo.
+            Arch: curl -LO <asset link> && sudo pacman -U ./outlook-native-0.1.0-1-x86_64.pkg.tar.zst
+          files: packaging/arch/*.pkg.tar.zst
 
   debian:
     runs-on: ubuntu-24.04
