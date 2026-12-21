@@ -61,6 +61,10 @@ jobs:
           dpkg-deb -f "$deb" Depends
           dpkg-deb -c "$deb" | awk '{print $6}' | grep -v '/$' | head -60
           sudo apt-get install -y "./$deb" xvfb dbus-x11 > /dev/null
+          # Shared libraries the app and Chromium need (to keep the Arch PKGBUILD's depends right).
+          for f in /usr/bin/outlook-tauri $(dpkg -L "$(dpkg-deb -f "$deb" Package)" | grep '\.so$'); do
+            objdump -p "$f" 2>/dev/null | awk '/NEEDED/ {print $2}'
+          done | sort -u | tr '\n' ' '; echo
           set +e
           OUTLOOK_URL=https://example.com/ timeout 30 dbus-run-session -- xvfb-run -a outlook-tauri > smoke.log 2>&1
           code=$?
