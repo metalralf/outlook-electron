@@ -1,0 +1,19 @@
+/* Outlook for Linux (Firefox edition): make the Outlook window look like an app, not a browser.
+   Rewritten on every start by the launcher. */
+
+/* One tab (normal case): no tab bar, address bar, bookmarks or sidebar. Just Outlook. */
+#TabsToolbar,
+#nav-bar,
+#PersonalToolbar,
+#sidebar-main,
+#sidebar-box,
+#sidebar-splitter {
+    visibility: collapse !important;
+}
+
+/* A link opened as a second tab (only happens without the helper extension): bring the tab bar
+   and address bar back so it can be read, copied or closed. */
+:root:has(#tabbrowser-tabs .tabbrowser-tab:not([hidden]) ~ .tabbrowser-tab:not([hidden])) #TabsToolbar,
+:root:has(#tabbrowser-tabs .tabbrowser-tab:not([hidden]) ~ .tabbrowser-tab:not([hidden])) #nav-bar {
+    visibility: visible !important;
+}

@@ -1,0 +1,7 @@
+{
+  "name": "outlook_firefox",
+  "description": "Outlook for Linux: opens links from Outlook in the default browser",
+  "path": "@HOST_PATH@",
+  "type": "stdio",
+  "allowed_extensions": ["outlook-firefox@metalralf.github.io"]
+}

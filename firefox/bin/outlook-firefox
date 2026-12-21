@@ -1,0 +1,94 @@
+#!/bin/sh
+# Outlook for Linux, Firefox edition: Outlook on the web as its own desktop app, rendered by the
+# Firefox (Gecko) that is already installed. No Chromium and no bundled engine.
+#
+# It runs Firefox with a private profile just for Outlook (its own sign-in, settings and taskbar
+# icon), with the browser toolbars hidden. Settings (environment variables):
+#   OUTLOOK_URL          start page (default https://outlook.office.com/mail/;
+#                        personal accounts: https://outlook.live.com/mail/)
+#   OUTLOOK_EXTRA_HOSTS  comma-separated extra domains to keep in the app (company sign-in)
+#   OUTLOOK_FIREFOX      the Firefox binary to use (default: firefox, then firefox-esr)
+set -eu
+
+APP=outlook-firefox
+EXT_ID=outlook-firefox@metalralf.github.io
+FOCUS_URL=https://focus.outlook-firefox.invalid/
+
+die() {
+    echo "$APP: $*" >&2
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send -i "$APP" "Outlook" "$*" || true
+    fi
+    exit 1
+}
+
+# Installed (/usr/bin + /usr/lib/outlook-firefox) or run from a checkout (firefox/bin).
+here=$(dirname "$(readlink -f "$0")")
+if [ -d "$here/../lib/$APP" ]; then
+    share=$(readlink -f "$here/../lib/$APP")
+else
+    share=$(readlink -f "$here/..")
+fi
+
+url=${OUTLOOK_URL:-https://outlook.office.com/mail/}
+
+firefox=${OUTLOOK_FIREFOX:-}
+if [ -z "$firefox" ]; then
+    for candidate in firefox firefox-esr; do
+        if command -v "$candidate" >/dev/null 2>&1; then
+            firefox=$(command -v "$candidate")
+            break
+        fi
+    done
+fi
+[ -n "$firefox" ] || die "Firefox isn't installed. Install it from your distribution (e.g. 'sudo pacman -S firefox')."
+
+# Snap Firefox can't read hidden folders in your home, so its profile goes under ~/snap.
+case "$(readlink -f "$firefox")" in
+    /snap/*) data="$HOME/snap/firefox/common/$APP" ;;
+    *) data="${XDG_DATA_HOME:-$HOME/.local/share}/$APP" ;;
+esac
+profile="$data/profile"
+mkdir -p "$profile/chrome" "$profile/extensions"
+
+# Our settings and window style, refreshed on every start so updates of this package apply.
+# (Anything you change in about:config that isn't in user.js is kept.)
+{
+    cat "$share/profile/user.js"
+    printf 'user_pref("browser.startup.homepage", "%s");\n' "$url"
+} > "$profile/user.js"
+cp "$share/profile/chrome/userChrome.css" "$profile/chrome/userChrome.css"
+
+# The helper extension (links to the default browser, single window). Firefox only loads it when
+# it is signed by Mozilla; without it the app still works, with a tab bar for opened links.
+have_extension=false
+if [ -f "$share/extension.xpi" ]; then
+    cp "$share/extension.xpi" "$profile/extensions/$EXT_ID.xpi"
+    have_extension=true
+    # Register the native helper (opens links in the default browser) for this user's Firefox.
+    hosts="$HOME/.mozilla/native-messaging-hosts"
+    mkdir -p "$hosts"
+    sed "s|@HOST_PATH@|$share/native-host/outlook-firefox-host|" \
+        "$share/native-host/outlook_firefox.json.in" > "$hosts/outlook_firefox.json"
+else
+    rm -f "$profile/extensions/$EXT_ID.xpi"
+fi
+
+# Already running? Firefox's profile lock is a symlink to "<ip>:+<pid>".
+running=false
+lock=$(readlink "$profile/lock" 2>/dev/null || true)
+pid=${lock##*+}
+if [ -n "$pid" ] && [ "$pid" != "$lock" ] && kill -0 "$pid" 2>/dev/null; then
+    running=true
+fi
+
+if $running && $have_extension; then
+    # The extension turns this into "bring the Outlook window to the front".
+    target=$FOCUS_URL
+else
+    target=$url
+fi
+
+# --name/--class give the window its own identity (WM_CLASS on X11, app_id on Wayland), which
+# matches StartupWMClass in the .desktop file: Outlook gets its own taskbar/dock icon.
+exec "$firefox" --profile "$profile" --name "$APP" --class "$APP" "$target"

@@ -4,6 +4,10 @@ Outlook on the web in its own desktop window, rendered by Chromium through Tauri
 (Tauri 3, currently alpha). Up to v0.2.0 it used the system's WebKitGTK, which was small but too
 slow for Outlook; Chromium makes it as fast as Outlook in Chrome/Edge, at ~140 MB installed.
 
+> **On this branch (`no-chromium`):** a Firefox-engine edition that needs no Chromium at all lives
+> in [`firefox/`](firefox/README.md). It uses the Firefox already installed on the system, so the
+> package is about 25 KB.
+
 ## What it does
 
 - Opens Outlook on the web (work/school accounts by default)

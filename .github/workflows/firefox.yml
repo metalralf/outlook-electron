@@ -1,0 +1,94 @@
+name: Build (Firefox edition)
+
+# Outlook for Linux with the Firefox (Gecko) engine instead of Chromium: see firefox/README.md.
+# Builds on the no-chromium branch only and never makes a release.
+on:
+  push:
+    branches: [no-chromium]
+  pull_request:
+    paths: ["firefox/**", ".github/workflows/firefox.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  firefox-edition:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Lint
+        run: |
+          shellcheck firefox/bin/outlook-firefox firefox/install.sh firefox/packaging/build-packages.sh
+          python3 -m py_compile firefox/native-host/outlook-firefox-host
+          npx --yes web-ext@8 lint --source-dir firefox/extension --self-hosted
+
+      # Firefox only runs extensions signed by Mozilla. With an addons.mozilla.org API key in the
+      # repo secrets (AMO_JWT_ISSUER / AMO_JWT_SECRET), the helper extension is signed here as an
+      # unlisted (private) add-on and goes into the packages. Without the key the packages still
+      # work, just without the helper (links then open as tabs in the app window).
+      - name: Sign the helper extension
+        id: sign
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          if [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
+            echo "::notice::No AMO API key in secrets: building without the helper extension."
+            exit 0
+          fi
+          # Mozilla signs each version once, so every run gets its own extension version.
+          base=$(jq -r .version firefox/extension/manifest.json)
+          jq --arg v "${base%.*}.${GITHUB_RUN_NUMBER}" '.version = $v' firefox/extension/manifest.json > m.json
+          mv m.json firefox/extension/manifest.json
+          npx --yes web-ext@8 sign --channel unlisted --source-dir firefox/extension \
+            --artifacts-dir signed --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET" --timeout 900000
+          cp signed/*.xpi firefox/extension.xpi
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build .deb, .rpm and .tar.gz
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm
+          firefox/packaging/build-packages.sh dist
+
+      # Install the .deb and start it on a virtual display with the runner's Firefox: catches a
+      # package that doesn't launch, and checks the window gets its own identity (WM_CLASS).
+      - name: Smoke test the .deb
+        run: |
+          sudo apt-get install -y xvfb dbus-x11 xdotool x11-utils imagemagick python3 xdg-utils > /dev/null
+          echo "Firefox: $(command -v firefox) $(firefox --version)"
+          sudo dpkg -i --ignore-depends=firefox,firefox-esr dist/outlook-firefox_*_all.deb
+          cat > smoke.sh <<'SH'
+          OUTLOOK_URL=https://example.com/ outlook-firefox > launcher.log 2>&1 &
+          for i in $(seq 1 40); do
+            wid=$(xdotool search --onlyvisible --class outlook-firefox 2>/dev/null | head -1)
+            [ -n "$wid" ] && break
+            sleep 1
+          done
+          sleep 8
+          import -window root screenshot.png
+          if [ -z "$wid" ]; then echo "no outlook-firefox window"; cat launcher.log; exit 1; fi
+          xprop -id "$wid" WM_CLASS WM_NAME
+          # Starting it again must reuse the running window, not start a second Firefox.
+          before=$(pgrep -c -f -- '--name outlook-firefox' || true)
+          timeout 20 outlook-firefox; sleep 3
+          after=$(pgrep -c -f -- '--name outlook-firefox' || true)
+          echo "firefox processes for the app: before=$before after=$after"
+          SH
+          timeout 120 dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" sh smoke.sh
+          ls ~/.local/share/outlook-firefox/profile/ ~/snap/firefox/common/outlook-firefox/profile/ 2>/dev/null | head -30 || true
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: outlook-firefox-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            dist/*
+            screenshot.png

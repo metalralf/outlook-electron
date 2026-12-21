@@ -1,0 +1,16 @@
+# Outlook for Linux, Firefox edition: builds from this repository checkout (no download).
+#   cd firefox/packaging/aur && makepkg -si
+# To include the signed helper extension, put the extension.xpi from a CI run into firefox/ first.
+pkgname=outlook-firefox
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Outlook on the web in its own window, powered by Firefox (no Chromium)"
+arch=('any')
+url="https://github.com/metalralf/outlook-tauri"
+license=('MIT')
+depends=('firefox' 'python' 'xdg-utils')
+optdepends=('libnotify: error messages as desktop notifications')
+
+package() {
+    DESTDIR="$pkgdir" PREFIX=/usr "$startdir/../../install.sh"
+}

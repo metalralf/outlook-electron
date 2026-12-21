@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Outlook (Firefox)
+GenericName=Email and Calendar
+Comment=Outlook on the web in its own window, powered by Firefox
+Exec=outlook-firefox
+Icon=outlook-firefox
+Terminal=false
+Categories=Network;Email;Office;Calendar;
+Keywords=mail;email;calendar;microsoft;office;365;
+StartupWMClass=outlook-firefox
+StartupNotify=true

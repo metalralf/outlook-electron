@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Outlook for Linux helper",
+  "description": "Keeps the Outlook app window a single Outlook window: links in emails open in your default browser.",
+  "version": "0.1.0",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "outlook-firefox@metalralf.github.io",
+      "strict_min_version": "128.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  },
+  "permissions": ["tabs", "webRequest", "webRequestBlocking", "nativeMessaging"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "scripts": ["background.js"] }
+}
