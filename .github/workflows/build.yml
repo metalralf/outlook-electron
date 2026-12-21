@@ -54,6 +54,21 @@ jobs:
       - name: Build .deb, .rpm and AppImage
         run: npx --yes @tauri-apps/cli@3.0.0-alpha.7 build
 
+      # Install the .deb and start it on a virtual display: catches packages that don't launch.
+      - name: Smoke test the .deb
+        run: |
+          deb=$(ls src-tauri/target/release/bundle/deb/*.deb)
+          dpkg-deb -f "$deb" Depends
+          dpkg-deb -c "$deb" | awk '{print $6}' | grep -v '/$' | head -60
+          sudo apt-get install -y "./$deb" xvfb dbus-x11 > /dev/null
+          set +e
+          OUTLOOK_URL=https://example.com/ timeout 30 dbus-run-session -- xvfb-run -a outlook-tauri > smoke.log 2>&1
+          code=$?
+          set -e
+          tail -40 smoke.log
+          # 124 = still running when the timeout stopped it, which is what we want.
+          if [ "$code" != 124 ]; then echo "::error::App exited early with code $code"; exit 1; fi
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
