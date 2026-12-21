@@ -7,6 +7,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write # publish the prerelease
+
 jobs:
   arch:
     runs-on: ubuntu-24.04
@@ -59,3 +62,37 @@ jobs:
           name: outlook-electron-pkgbuild
           if-no-files-found: error
           path: outlook-electron/
+
+      # Pushes to this branch publish the package as a GitHub prerelease, tagged
+      # electron-v<pkgver>, once per version (bump pkgver in the PKGBUILD for a new one).
+      # Marked prerelease and never "latest", so main's releases stay as they are.
+      - name: Publish the prerelease (once per version)
+        id: pre
+        if: github.event_name == 'push'
+        run: |
+          pkgver=$(sed -n 's/^pkgver=//p' outlook-electron/PKGBUILD)
+          pkgrel=$(sed -n 's/^pkgrel=//p' outlook-electron/PKGBUILD)
+          tag="electron-v$pkgver-$pkgrel"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GITHUB_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$tag")
+          if [ "$code" = 404 ]; then echo "new=true" >> "$GITHUB_OUTPUT"; else echo "$tag already released"; fi
+          (cd outlook-electron && tar -czf ../out/outlook-electron-pkgbuild.tar.gz --exclude='src' --exclude='pkg' --exclude='*.pkg.tar.*' .)
+          (cd out && sha256sum * | tee SHA256SUMS)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - uses: softprops/action-gh-release@v2
+        if: steps.pre.outputs.new == 'true'
+        with:
+          tag_name: ${{ steps.pre.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Outlook (shared Electron) ${{ steps.pre.outputs.tag }}
+          prerelease: true
+          make_latest: false
+          body: |
+            Outlook on the web on Arch's shared system `electron` package.
+
+            Install: `sudo pacman -U outlook-electron-*-any.pkg.tar.zst` (pulls in Arch's `electron`).
+            Or unpack `outlook-electron-pkgbuild.tar.gz` and run `yay -Bi .` in it.
+          files: out/*
