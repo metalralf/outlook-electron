@@ -1,0 +1,62 @@
+# Outlook for Linux (Tauri)
+
+Outlook on the web in its own desktop window. It uses the system's WebKitGTK instead of
+bundling Chromium, so it's a few MB instead of the ~100+ MB of the Electron wrappers.
+
+## What it does
+
+- Opens Outlook on the web (work/school accounts by default)
+- Presents itself to Microsoft as Firefox on Linux, so you get the full Outlook instead of the
+  "legacy browser" light version that WebKitGTK's own user agent triggers
+- Allows desktop notifications for new mail and reminders (and no other permissions)
+- Closing the window hides it to the tray; quit from the tray menu
+- Links in emails open in your default browser; Microsoft sign-in stays in the app
+- Window title follows Outlook's page title
+- Launching it twice just brings the existing window forward
+
+## Build
+
+Dependencies (Debian/Ubuntu; other distros: see https://v2.tauri.app/start/prerequisites/):
+
+```bash
+sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+  libxdo-dev libssl-dev build-essential pkg-config
+cargo install tauri-cli --version "^2"
+```
+
+Run it:
+
+```bash
+cd src-tauri
+cargo run              # dev build
+cargo tauri build      # release + .deb / .rpm / .AppImage in target/release/bundle/
+```
+
+## Downloads / CI
+
+Every push to `main` builds `.deb`, `.rpm` and `.AppImage` on GitHub Actions; grab them from the
+run's **Artifacts**. Pushing a version tag publishes a GitHub Release with the packages attached:
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+## Settings (environment variables)
+
+| Variable | What it does | Default |
+|---|---|---|
+| `OUTLOOK_URL` | Start page. Personal accounts: `https://outlook.live.com/mail/` | `https://outlook.office.com/mail/` |
+| `OUTLOOK_EXTRA_HOSTS` | Comma-separated extra domains to keep in-app, e.g. your company's SSO (`sso.example.com,example.okta.com`) | none |
+| `OUTLOOK_USER_AGENT` | Override the user agent if Microsoft starts complaining | Firefox 146 on Linux |
+
+## Known limits
+
+- **Company sign-in rules:** if your organisation requires a "compliant device", Microsoft only
+  accepts Microsoft Edge on Linux. Then this app can't sign in (neither can Firefox or Chrome).
+  Quick check: if Outlook works for you in Firefox, it should work here.
+- **Company SSO page opens in your browser instead of the app:** add its domain to
+  `OUTLOOK_EXTRA_HOSTS`.
+- **Tray icon clicks:** on Linux the tray only has a menu (Show / Hide, Reload, Quit); clicking
+  the icon itself does nothing. That's how Linux app indicators work.
+- **Pop-out windows** (Outlook's "open in new window") are blocked so it stays a single window.
+- Rendering is WebKit, so very rarely something may look slightly different from Chrome/Firefox.
