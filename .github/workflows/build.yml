@@ -65,8 +65,6 @@ jobs:
             flag: --linux
           - os: windows-latest
             flag: --win
-          - os: macos-latest
-            flag: --mac
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -110,6 +108,9 @@ jobs:
     needs: [arch, installers]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
+    outputs:
+      new: ${{ steps.pre.outputs.new }}
+      tag: ${{ steps.pre.outputs.tag }}
     steps:
       - uses: actions/checkout@v5
 
@@ -159,7 +160,45 @@ jobs:
             Or `outlook-electron-${{ steps.pre.outputs.ver }}-windows-x64-portable.exe` runs without installing.
             It isn't code-signed, so SmartScreen may warn: More info > Run anyway.
 
-            **macOS:** `outlook-electron-${{ steps.pre.outputs.ver }}-macos.dmg` (Intel and Apple silicon). Drag Outlook to Applications.
+            **macOS:** `outlook-electron-${{ steps.pre.outputs.ver }}-macos.dmg` (Intel and Apple silicon; added a little after the rest). Drag Outlook to Applications.
             It isn't notarized, so the first start is blocked: open System Settings > Privacy & Security and click Open Anyway.
 
             **Other Linux:** `.AppImage` (any distro: chmod +x, then run), `.deb` (Debian/Ubuntu) or `.rpm` (Fedora/openSUSE).
+
+  # macOS runners can sit in a queue for a long time, so the .dmg is added to the
+  # prerelease afterwards instead of holding everything else back.
+  mac:
+    needs: [prerelease]
+    if: github.event_name == 'push'
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: outlook-electron
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: outlook-electron/package-lock.json
+
+      - run: npm ci
+
+      - name: Build the .dmg
+        run: npx electron-builder --mac && ls -la dist/*.dmg
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-macOS
+          path: outlook-electron/dist/*.dmg
+
+      - name: Add it to the prerelease
+        if: needs.prerelease.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prerelease.outputs.tag }}
+        run: gh release upload "$TAG" dist/*.dmg -R "$GITHUB_REPOSITORY" --clobber
