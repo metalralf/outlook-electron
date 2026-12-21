@@ -9,7 +9,7 @@ arch=('x86_64')
 url="https://github.com/metalralf/outlook-tauri"
 license=('MIT' 'BSD-2-Clause')
 depends=('glibc' 'fontconfig' 'libglvnd' 'libx11' 'libxkbcommon-x11' 'xcb-util-cursor'
-         'hicolor-icon-theme')
+         'libpipewire' 'hicolor-icon-theme')
 options=('!strip' '!debug')
 _appimage="ladybird-$pkgver-Linux-x86_64.AppImage"
 source=("$_appimage::https://download.ladybird.org/linux/$pkgver/$_appimage"

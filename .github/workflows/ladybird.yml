@@ -40,7 +40,7 @@ jobs:
       - name: Install Xvfb and ImageMagick
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb imagemagick libxcb-cursor0 libegl1 libgl1 libxkbcommon-x11-0 \
+          sudo apt-get install -y xvfb imagemagick xdotool libopengl0 libpipewire-0.3-0t64 libxcb-cursor0 libegl1 libgl1 libxkbcommon-x11-0 \
             libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0 libxcb-image0 \
             libxcb-render-util0 fonts-dejavu-core
           # Ubuntu 24.04 blocks unprivileged user namespaces, which Ladybird's sandbox may need.
@@ -55,21 +55,21 @@ jobs:
       - name: Outlook in the Ladybird window (Chrome User-Agent, as the launcher uses)
         run: |
           mkdir -p out
-          xvfb-run -a -s "-screen 0 1280x800x24" \
-            ladybird/ci/gui-run.sh "${{ steps.lb.outputs.root }}/AppRun" out chrome-ua \
+          xvfb-run -a -s "-screen 0 1280x800x24" ladybird/ci/gui-run.sh out chrome-ua \
+            "${{ steps.lb.outputs.root }}/AppRun" --profile-path "$(mktemp -d)" --log-all-js-exceptions \
             --user-agent-preset "Chrome Linux Desktop"
 
       - name: Outlook in the Ladybird window (Ladybird's own User-Agent)
         run: |
-          xvfb-run -a -s "-screen 0 1280x800x24" \
-            ladybird/ci/gui-run.sh "${{ steps.lb.outputs.root }}/AppRun" out ladybird-ua
+          xvfb-run -a -s "-screen 0 1280x800x24" ladybird/ci/gui-run.sh out ladybird-ua \
+            "${{ steps.lb.outputs.root }}/AppRun" --profile-path "$(mktemp -d)" --log-all-js-exceptions
 
       - name: Microsoft sign-in through Ladybird's WebDriver
         continue-on-error: true
         timeout-minutes: 8
         run: |
           root=${{ steps.lb.outputs.root }}
-          wd=$(find "$root" -type f -perm -u+x -name 'WebDriver*' | head -1)
+          wd=$(find "$root" -type f -perm -u+x \( -name 'ladybird-driver' -o -name 'WebDriver' \) | head -1)
           if [ -z "$wd" ]; then echo "No WebDriver in the AppImage" | tee out/webdriver-report.txt; exit 0; fi
           export PATH="$root/usr/bin:$PATH"
           xvfb-run -a -s "-screen 0 1280x800x24" bash -c "
@@ -77,6 +77,13 @@ jobs:
             sleep 3
             python3 -I ladybird/ci/webdriver-run.py 4444 out
             kill \$wdpid" || true
+          tail -30 out/webdriver-server.log || true
+          for f in out/wd-*.png; do
+            [ -e "$f" ] || continue
+            echo "--- jpeg $(basename "$f" .png) ---"
+            convert "$f" -resize 960x -quality 55 jpg:- | base64 -w0; echo
+            echo "--- end ---"
+          done
 
       - name: Summary
         if: always()
@@ -105,7 +112,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Build and install the package
         run: |
-          pacman -Syu --noconfirm --needed base-devel xorg-server-xvfb imagemagick ttf-dejavu
+          pacman -Syu --noconfirm --needed base-devel xorg-server-xvfb imagemagick xdotool ttf-dejavu
           useradd -m builder
           cp -r ladybird /home/builder/pkg && chown -R builder /home/builder/pkg
           pacman -S --noconfirm --needed $(bash -c 'source ladybird/PKGBUILD; echo "${depends[@]}"')
@@ -125,10 +132,8 @@ jobs:
         run: |
           useradd -m tester
           chmod 777 out
-          su tester -c "cd '$PWD' && xvfb-run -a -s '-screen 0 1280x800x24' bash -c '
-            outlook-ladybird > out/launcher.log 2>&1 & pid=\$!
-            sleep 45; import -window root out/launcher-45s.png; kill \$pid'" || true
-          tail -50 out/launcher.log || true
+          su tester -c "cd '$PWD' && NO_URL=1 xvfb-run -a -s '-screen 0 1280x800x24' \
+            ladybird/ci/gui-run.sh out arch-launcher outlook-ladybird" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

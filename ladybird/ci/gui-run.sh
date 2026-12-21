@@ -1,26 +1,19 @@
 #!/usr/bin/env bash
 # Runs Ladybird's normal window under Xvfb pointed at Outlook and screenshots the screen over
-# a minute, keeping Ladybird's log (with every JavaScript exception) beside the pictures.
-# Usage: gui-run.sh LADYBIRD_BINARY OUTPUT_DIR LABEL [extra ladybird args...]
+# 90 seconds, keeping Ladybird's log (with every JavaScript exception) beside the pictures.
+# Window titles go to the job log, and each screenshot is also printed there as a base64 JPEG
+# between "--- jpeg NAME ---" lines, so it can be read without downloading the artifact.
+# Usage: [NO_URL=1] gui-run.sh OUTPUT_DIR LABEL COMMAND [ARGS...]
 set -uo pipefail
-bin=$1 out=$2 label=$3
-shift 3
+out=$1 label=$2
+shift 2
 mkdir -p "$out"
-profile=$(mktemp -d)
 url=${OUTLOOK_URL:-https://outlook.office.com/mail/}
 
-start() {
-    "$bin" --profile-path "$profile" --log-all-js-exceptions "$@" "$url" \
-        >"$out/$label.log" 2>&1 &
-    pid=$!
-}
-
-start "$@"
-sleep 6
-if ! kill -0 "$pid" 2>/dev/null; then
-    echo "$label: Ladybird exited at once; retrying with --disable-sandbox" | tee -a "$out/$label.notes"
-    start --disable-sandbox "$@"
-fi
+# NO_URL=1 when COMMAND opens Outlook by itself (the installed launcher).
+[[ -n ${NO_URL:-} ]] || set -- "$@" "$url"
+"$@" >"$out/$label.log" 2>&1 &
+pid=$!
 
 t=0
 for at in 5 15 30 45 60 90; do
@@ -29,8 +22,15 @@ for at in 5 15 30 45 60 90; do
         echo "$label: Ladybird exited before ${at}s" | tee -a "$out/$label.notes"
         break
     fi
-    import -display "$DISPLAY" -window root "$out/$label-${at}s.png" 2>/dev/null || true
+    titles=$(xdotool search --onlyvisible --name . getwindowname %@ 2>/dev/null | paste -sd'|')
+    echo "$label ${at}s: windows: ${titles:-none}" | tee -a "$out/$label.notes"
+    import -display "$DISPLAY" -window root "$out/$label-${at}s.png" 2>/dev/null || continue
+    if [[ $at == 30 || $at == 90 ]]; then
+        echo "--- jpeg $label-${at}s ---"
+        convert "$out/$label-${at}s.png" -resize 960x -quality 55 jpg:- | base64 -w0; echo
+        echo "--- end ---"
+    fi
 done
 kill "$pid" 2>/dev/null; sleep 2; kill -9 "$pid" 2>/dev/null
-grep -ci 'exception\|error' "$out/$label.log" | sed "s/^/$label: log lines mentioning exception or error: /" | tee -a "$out/$label.notes"
+grep -v '^Fontconfig warning' "$out/$label.log" | tail -40 | sed "s/^/$label log: /"
 true
