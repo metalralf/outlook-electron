@@ -25,7 +25,7 @@ jobs:
       - name: Lint
         run: |
           shellcheck firefox/bin/outlook-firefox firefox/install.sh firefox/packaging/build-packages.sh
-          python3 -m py_compile firefox/native-host/outlook-firefox-host
+          python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" firefox/native-host/outlook-firefox-host
           npx --yes web-ext@8 lint --source-dir firefox/extension --self-hosted
 
       # Firefox only runs extensions signed by Mozilla. With an addons.mozilla.org API key in the

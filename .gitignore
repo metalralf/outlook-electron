@@ -5,3 +5,4 @@ firefox/extension.xpi
 firefox/packaging/aur/*.pkg.tar.*
 firefox/packaging/aur/pkg/
 firefox/packaging/aur/src/
+__pycache__/
