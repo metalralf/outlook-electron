@@ -92,3 +92,32 @@ jobs:
           path: |
             dist/*
             screenshot.png
+
+  # Arch package, built with makepkg from firefox/packaging/aur/PKGBUILD.
+  arch:
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    steps:
+      - name: Install build tools
+        run: pacman -Syu --noconfirm --needed base-devel git
+      - uses: actions/checkout@v5
+      - name: makepkg
+        run: |
+          useradd -m builder
+          cp -r "$GITHUB_WORKSPACE" /home/builder/repo
+          chown -R builder /home/builder/repo
+          cd /home/builder/repo/firefox/packaging/aur
+          su builder -c "makepkg --nodeps --noconfirm"
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp ./*.pkg.tar.zst "$GITHUB_WORKSPACE/dist/"
+          pacman -Qip "$GITHUB_WORKSPACE"/dist/*.pkg.tar.zst
+          pacman -Qlp "$GITHUB_WORKSPACE"/dist/*.pkg.tar.zst
+      - name: Install test
+        run: |
+          pacman -U --noconfirm dist/*.pkg.tar.zst
+          command -v outlook-firefox
+      - uses: actions/upload-artifact@v4
+        with:
+          name: outlook-firefox-arch-${{ github.sha }}
+          if-no-files-found: error
+          path: dist/*.pkg.tar.zst

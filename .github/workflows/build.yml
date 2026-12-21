@@ -15,6 +15,8 @@ permissions:
 
 jobs:
   linux:
+    # Prereleases (e.g. the Firefox edition from the no-chromium branch) carry their own files.
+    if: github.event_name != 'release' || !github.event.release.prerelease
     # 24.04: GTK 4 recent enough for the Tauri 3 / CEF runtime.
     runs-on: ubuntu-24.04
     steps:
