@@ -3,12 +3,15 @@ name: Build
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+  # Publishing a release (GitHub website: Releases > Draft a new release) builds the
+  # packages and attaches them to that release.
+  release:
+    types: [published]
 
 permissions:
-  contents: write # needed to publish releases on version tags
+  contents: write # needed to attach packages to releases
 
 jobs:
   linux:
@@ -46,11 +49,10 @@ jobs:
             src-tauri/target/release/bundle/rpm/*.rpm
             src-tauri/target/release/bundle/appimage/*.AppImage
 
-      - name: Publish release (version tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Attach packages to the release
+        if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
           files: |
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/rpm/*.rpm

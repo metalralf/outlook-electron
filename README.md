@@ -35,11 +35,11 @@ cargo tauri build      # release + .deb / .rpm / .AppImage in target/release/bun
 ## Downloads / CI
 
 Every push to `main` builds `.deb`, `.rpm` and `.AppImage` on GitHub Actions; grab them from the
-run's **Artifacts**. Pushing a version tag publishes a GitHub Release with the packages attached:
+run's **Artifacts**.
 
-```bash
-git tag v0.1.0 && git push origin v0.1.0
-```
+To make a release: on GitHub go to **Releases > Draft a new release**, type a new tag such as
+`v0.2.0`, and publish. The workflow builds the packages and attaches them to that release
+(takes about 8 minutes).
 
 ## Settings (environment variables)
 
