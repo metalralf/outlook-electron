@@ -1,45 +1,64 @@
 name: Build
 
+# Outlook Native (Microsoft Graph client). Every push builds:
+#   - an Arch Linux package (.pkg.tar.zst), built natively in an Arch container with makepkg
+#   - .deb, .rpm and AppImage from the Tauri CLI on Ubuntu
+# Download them from the run's Artifacts. Nothing is released automatically.
+
 on:
   push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
-  # Publishing a release (GitHub website: Releases > Draft a new release) builds the
-  # packages and attaches them to that release.
-  release:
-    types: [published]
-
-permissions:
-  contents: write # needed to attach packages to releases
 
 jobs:
-  linux:
-    # 24.04: GTK 4 recent enough for the Tauri 3 / CEF runtime.
+  arch:
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    steps:
+      - name: Install build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed git rust webkit2gtk-4.1 gtk3 libayatana-appindicator \
+            hicolor-icon-theme xorg-server-xvfb dbus
+
+      - uses: actions/checkout@v5
+
+      # makepkg refuses to run as root.
+      - name: Build the package with makepkg
+        run: |
+          useradd -m builder
+          chown -R builder: "$GITHUB_WORKSPACE"
+          cd packaging/arch
+          su builder -c "makepkg --noconfirm --cleanbuild"
+          ls -l *.pkg.tar.zst
+
+      - name: Install it and start it on a virtual display
+        run: |
+          pacman -U --noconfirm packaging/arch/outlook-native-*.pkg.tar.zst
+          pacman -Qi outlook-native | sed -n '1,12p'
+          ls -l /usr/bin/outlook-native
+          set +e
+          HOME=/tmp/home timeout 20 dbus-run-session -- xvfb-run -a outlook-native > smoke.log 2>&1
+          code=$?
+          set -e
+          tail -30 smoke.log
+          # 124 = still running when the timeout stopped it, which is what we want.
+          if [ "$code" != 124 ]; then echo "::error::App exited early with code $code"; exit 1; fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: outlook-native-arch-${{ github.sha }}
+          if-no-files-found: error
+          path: packaging/arch/*.pkg.tar.zst
+
+  debian:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
 
-      # On a push to main: if the version in tauri.conf.json has no release yet, this run
-      # creates the tag + release. Otherwise it only builds. Bump the version to release.
-      - name: Decide whether this push makes a release
-        id: rel
-        run: |
-          version=$(jq -r .version src-tauri/tauri.conf.json)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ] \
-             && ! git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
-            echo "auto=true" >> "$GITHUB_OUTPUT"
-            echo "v$version isn't released yet: this run will release it."
-          else
-            echo "auto=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libnss3 libasound2t64 \
-            librsvg2-dev libxdo-dev libssl-dev patchelf file
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libdbus-1-dev pkg-config patchelf file xvfb dbus-x11
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -51,64 +70,29 @@ jobs:
         with:
           node-version: 22
 
-      - name: Build .deb, .rpm and AppImage
-        run: npx --yes @tauri-apps/cli@3.0.0-alpha.7 build
+      - name: Unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
 
-      # Install the .deb and start it on a virtual display: catches packages that don't launch.
+      - name: Build .deb, .rpm and AppImage
+        run: npx --yes @tauri-apps/cli@2.13.1 build
+
       - name: Smoke test the .deb
         run: |
           deb=$(ls src-tauri/target/release/bundle/deb/*.deb)
           dpkg-deb -f "$deb" Depends
-          dpkg-deb -c "$deb" | awk '{print $6}' | grep -v '/$' | head -60
-          sudo apt-get install -y "./$deb" xvfb dbus-x11 > /dev/null
-          # Shared libraries the app and Chromium need (to keep the Arch PKGBUILD's depends right).
-          for f in /usr/bin/outlook-tauri $(dpkg -L "$(dpkg-deb -f "$deb" Package)" | grep '\.so$'); do
-            objdump -p "$f" 2>/dev/null | awk '/NEEDED/ {print $2}'
-          done | sort -u | tr '\n' ' '; echo
+          sudo apt-get install -y "./$deb" > /dev/null
           set +e
-          OUTLOOK_URL=https://example.com/ timeout 30 dbus-run-session -- xvfb-run -a outlook-tauri > smoke.log 2>&1
+          timeout 20 dbus-run-session -- xvfb-run -a outlook-native > smoke.log 2>&1
           code=$?
           set -e
-          tail -40 smoke.log
-          # 124 = still running when the timeout stopped it, which is what we want.
+          tail -30 smoke.log
           if [ "$code" != 124 ]; then echo "::error::App exited early with code $code"; exit 1; fi
 
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: outlook-for-linux-${{ github.sha }}
+          name: outlook-native-deb-rpm-appimage-${{ github.sha }}
           if-no-files-found: error
           path: |
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/rpm/*.rpm
             src-tauri/target/release/bundle/appimage/*.AppImage
-
-      # Fixed, space-free file names so download links (and the AUR PKGBUILD) are predictable:
-      # outlook-tauri_<version>_amd64.deb / outlook-tauri-<version>.x86_64.rpm / outlook-tauri_<version>_amd64.AppImage
-      - name: Rename packages for the release
-        if: github.event_name == 'release' || steps.rel.outputs.auto == 'true'
-        env:
-          AUTO_VERSION: ${{ steps.rel.outputs.version }}
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = "release" ]; then version="${GITHUB_REF_NAME#v}"; else version="$AUTO_VERSION"; fi
-          mkdir -p release
-          cp src-tauri/target/release/bundle/deb/*.deb "release/outlook-tauri_${version}_amd64.deb"
-          cp src-tauri/target/release/bundle/rpm/*.rpm "release/outlook-tauri-${version}.x86_64.rpm"
-          cp src-tauri/target/release/bundle/appimage/*.AppImage "release/outlook-tauri_${version}_amd64.AppImage"
-          (cd release && sha256sum * | tee SHA256SUMS)
-
-      - name: Attach packages to the release
-        if: github.event_name == 'release'
-        uses: softprops/action-gh-release@v2
-        with:
-          files: release/*
-
-      - name: Create the tag and release
-        if: steps.rel.outputs.auto == 'true'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.rel.outputs.version }}
-          target_commitish: ${{ github.sha }}
-          name: v${{ steps.rel.outputs.version }}
-          generate_release_notes: true
-          files: release/*

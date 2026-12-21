@@ -1,0 +1,49 @@
+# Maintainer: Rudolf Kapitány <metalralf at users dot noreply dot github dot com>
+#
+# Builds Outlook Native from the source tree this PKGBUILD sits in (no download):
+#   cd packaging/arch && makepkg -si
+pkgname=outlook-native
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Lightweight Microsoft 365 mail client using Microsoft Graph (Tauri, WebKitGTK)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/metalralf/outlook-tauri"
+license=('MIT')
+depends=('webkit2gtk-4.1' 'gtk3' 'dbus' 'libayatana-appindicator' 'hicolor-icon-theme')
+optdepends=('gnome-keyring: keep the sign-in in the desktop keyring (or KWallet / any Secret Service)'
+            'xdg-desktop-portal: follow the desktop light/dark setting')
+makedepends=('cargo')
+options=('!lto' '!debug')
+
+_root="$(realpath "$startdir/../..")"
+
+prepare() {
+  cd "$_root/src-tauri"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$_root/src-tauri"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR="$srcdir/target"
+  # custom-protocol = release build with the UI embedded (what the Tauri CLI does).
+  cargo build --frozen --release --features custom-protocol
+}
+
+check() {
+  cd "$_root/src-tauri"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR="$srcdir/target"
+  cargo test --frozen --release --features custom-protocol
+}
+
+package() {
+  install -Dm755 "$srcdir/target/release/$pkgname" "$pkgdir/usr/bin/$pkgname"
+  install -Dm644 "$startdir/$pkgname.desktop" "$pkgdir/usr/share/applications/$pkgname.desktop"
+  install -Dm644 "$_root/src-tauri/icons/32x32.png" "$pkgdir/usr/share/icons/hicolor/32x32/apps/$pkgname.png"
+  install -Dm644 "$_root/src-tauri/icons/128x128.png" "$pkgdir/usr/share/icons/hicolor/128x128/apps/$pkgname.png"
+  install -Dm644 "$_root/src-tauri/icons/128x128@2x.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/$pkgname.png"
+  install -Dm644 "$_root/src-tauri/icons/icon.png" "$pkgdir/usr/share/icons/hicolor/512x512/apps/$pkgname.png"
+  install -Dm644 "$_root/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

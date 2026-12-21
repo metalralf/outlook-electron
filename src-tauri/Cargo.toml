@@ -1,21 +1,39 @@
 [package]
-name = "outlook-tauri"
-version = "0.3.0"
-description = "Outlook on the web in a Chromium (CEF) desktop window for Linux, built with Tauri"
+name = "outlook-native"
+version = "0.1.0"
+description = "Lightweight native mail client for Microsoft 365 (Outlook) accounts, using Microsoft Graph"
 edition = "2021"
 license = "MIT"
 
 [build-dependencies]
-tauri-build = { version = "=3.0.0-alpha.5", features = [] }
+tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
-tauri = { version = "=3.0.0-alpha.7", default-features = false, features = ["tray-icon", "image-png"] }
-tauri-runtime-cef = "=3.0.0-alpha.8"
-tauri-plugin-opener = "=3.0.0-alpha.3"
-tauri-plugin-single-instance = "=3.0.0-alpha.3"
+tauri = { version = "2.13", features = ["tray-icon", "image-png"] }
+tauri-plugin-opener = "2.7"
+tauri-plugin-notification = "2.8"
+tauri-plugin-single-instance = "2.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["net", "time", "io-util", "macros", "sync"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "http2"] }
+url = "2"
+sha2 = "0.10"
+base64 = "0.22"
+rand = "0.8"
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+dirs = "6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gio = "0.22"
+gio = "0.18"
+
+[features]
+# Set by the Tauri CLI for release builds; a plain `cargo build --release --features custom-protocol`
+# (as the Arch PKGBUILD does) gives the same result without the CLI.
+custom-protocol = ["tauri/custom-protocol"]
 
 [profile.release]
 codegen-units = 1

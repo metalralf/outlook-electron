@@ -1,340 +1,290 @@
-// Outlook for Linux: Outlook on the web in a Tauri window, rendered by Chromium (CEF).
+// No console window on Windows release builds (harmless elsewhere).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod auth;
+mod config;
+mod graph;
+mod mailwatch;
+mod theme;
+
+use auth::Auth;
+use serde::Serialize;
+use serde_json::Value;
+use std::path::PathBuf;
+use std::sync::Arc;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
-    webview::{NewWindowResponse, PermissionKind, PermissionResponse},
-    AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Manager, State, WindowEvent,
 };
 use tauri_plugin_opener::OpenerExt;
 
-const MAIN: &str = "main";
+type AuthState = Arc<Auth>;
 
-/// Work/school accounts. Override with OUTLOOK_URL, e.g. https://outlook.live.com/mail/ for personal accounts.
-const DEFAULT_URL: &str = "https://outlook.office.com/mail/";
+#[derive(Serialize)]
+struct Status {
+    configured: bool,
+    signed_in: bool,
+    client_id: String,
+    tenant: String,
+    account: Option<String>,
+    /// True when the client ID comes from OUTLOOK_CLIENT_ID (the setup screen can't change it).
+    from_env: bool,
+}
 
-/// Domains that stay inside the app: Outlook itself, Microsoft sign-in, and Microsoft's CDNs.
-/// Everything else (links in emails, etc.) opens in the default browser.
-/// Add your company's own sign-in domain (ADFS, Okta, ...) with OUTLOOK_EXTRA_HOSTS=sso.example.com,...
-const INTERNAL_SUFFIXES: &[&str] = &[
-    "outlook.office.com",
-    "outlook.office365.com",
-    "outlook.live.com",
-    "outlook.cloud.microsoft",
-    "office.com",
-    "office.net",
-    "office365.com",
-    "microsoftonline.com",
-    "microsoft.com",
-    "live.com",
-    "msauth.net",
-    "msftauth.net",
-    "msauthimages.net",
-    "msidentity.com",
-    "cloud.microsoft",
-    "static.microsoft",
-];
+#[tauri::command]
+async fn status(auth: State<'_, AuthState>) -> Result<Status, String> {
+    let cfg = config::load();
+    Ok(Status {
+        configured: !cfg.client_id.is_empty(),
+        signed_in: !cfg.client_id.is_empty() && auth.has_session().await,
+        from_env: std::env::var("OUTLOOK_CLIENT_ID").is_ok_and(|v| !v.trim().is_empty()),
+        client_id: cfg.client_id,
+        tenant: cfg.tenant,
+        account: cfg.account,
+    })
+}
 
-fn extra_hosts() -> Vec<String> {
-    std::env::var("OUTLOOK_EXTRA_HOSTS")
+fn looks_like_guid(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('-').collect();
+    parts.iter().map(|p| p.len()).eq([8, 4, 4, 4, 12])
+        && s.chars().all(|c| c == '-' || c.is_ascii_hexdigit())
+}
+
+#[tauri::command]
+async fn save_config(
+    auth: State<'_, AuthState>,
+    client_id: String,
+    tenant: String,
+) -> Result<(), String> {
+    let client_id = client_id.trim().to_string();
+    let tenant = tenant.trim().to_string();
+    if !looks_like_guid(&client_id) {
+        return Err("The application (client) ID looks like 00000000-0000-0000-0000-000000000000.".into());
+    }
+    if !tenant.is_empty()
+        && !tenant.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+    {
+        return Err("The tenant is a directory ID, a domain like contoso.com, or empty.".into());
+    }
+    let mut cfg = config::load();
+    if cfg.client_id != client_id || cfg.tenant != tenant {
+        auth.sign_out().await; // tokens belong to the old app registration
+        cfg.account = None;
+    }
+    cfg.client_id = client_id;
+    cfg.tenant = if tenant.is_empty() { config::DEFAULT_TENANT.into() } else { tenant };
+    config::save(&cfg)
+}
+
+#[tauri::command]
+async fn sign_in(app: AppHandle, auth: State<'_, AuthState>) -> Result<String, String> {
+    let opener = app.clone();
+    auth.sign_in(move |url| {
+        opener.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+    })
+    .await?;
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_focus();
+    }
+    let me = graph::json(
+        &auth,
+        &graph::Request {
+            method: "GET",
+            path: "/me?$select=displayName,mail,userPrincipalName",
+            body: None,
+            prefer: None,
+        },
+    )
+    .await?;
+    let account = me["mail"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .or(me["userPrincipalName"].as_str())
         .unwrap_or_default()
-        .split(',')
-        .map(|h| h.trim().to_lowercase())
-        .filter(|h| !h.is_empty())
-        .collect()
+        .to_string();
+    let mut cfg = config::load();
+    cfg.account = Some(account.clone());
+    let _ = config::save(&cfg);
+    Ok(account)
 }
 
-fn is_internal(url: &Url) -> bool {
-    match url.scheme() {
-        // Data, blob and about: pages are part of the page itself.
-        "about" | "blob" | "data" => return true,
-        "https" => {}
-        _ => return false,
-    }
-    let Some(host) = url.host_str().map(str::to_lowercase) else {
-        return false;
+#[tauri::command]
+async fn sign_out(auth: State<'_, AuthState>) -> Result<(), String> {
+    auth.sign_out().await;
+    let mut cfg = config::load();
+    cfg.account = None;
+    config::save(&cfg)
+}
+
+#[tauri::command]
+async fn graph(
+    auth: State<'_, AuthState>,
+    method: String,
+    path: String,
+    body: Option<Value>,
+    prefer: Option<String>,
+) -> Result<Value, String> {
+    let req = graph::Request {
+        method: &method,
+        path: &path,
+        body: body.as_ref(),
+        prefer: prefer.as_deref(),
     };
-    let matches = |suffix: &str| host == suffix || host.ends_with(&format!(".{suffix}"));
-    INTERNAL_SUFFIXES.iter().any(|s| matches(s)) || extra_hosts().iter().any(|s| matches(s))
+    graph::json(&auth, &req).await
 }
 
-fn open_external(app: &AppHandle, url: &Url) {
-    // Only hand ordinary links and mail addresses to the desktop.
-    if matches!(url.scheme(), "http" | "https" | "mailto") {
-        let _ = app.opener().open_url(url.as_str(), None::<&str>);
+/// A file name that is safe to create: no path separators or control characters.
+fn safe_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| if c == '/' || c == '\\' || c.is_control() { '_' } else { c })
+        .collect();
+    let cleaned = cleaned.trim().trim_start_matches('.').to_string();
+    if cleaned.is_empty() { "attachment".into() } else { cleaned }
+}
+
+fn unused_path(dir: &std::path::Path, name: &str) -> PathBuf {
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
     }
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    };
+    (1..)
+        .map(|n| dir.join(format!("{stem} ({n}){ext}")))
+        .find(|p| !p.exists())
+        .unwrap()
+}
+
+/// Download an attachment into the Downloads folder and show it in the file manager.
+#[tauri::command]
+async fn save_attachment(
+    app: AppHandle,
+    auth: State<'_, AuthState>,
+    message_id: String,
+    attachment_id: String,
+    name: String,
+) -> Result<String, String> {
+    let enc = |s: &str| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
+    let path = format!(
+        "/me/messages/{}/attachments/{}/$value",
+        enc(&message_id),
+        enc(&attachment_id)
+    );
+    let data = graph::bytes(&auth, &path).await?;
+    let dir = dirs::download_dir()
+        .or_else(dirs::home_dir)
+        .ok_or("No Downloads folder")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let target = unused_path(&dir, &safe_name(&name));
+    std::fs::write(&target, data).map_err(|e| e.to_string())?;
+    let _ = app.opener().reveal_item_in_dir(&target);
+    Ok(target.display().to_string())
+}
+
+/// Links in mail open in the default browser (web and mail links only).
+#[tauri::command]
+fn open_url(app: AppHandle, url: String) -> Result<(), String> {
+    let ok = url::Url::parse(&url)
+        .map(|u| matches!(u.scheme(), "http" | "https"))
+        .unwrap_or(false);
+    if !ok {
+        return Err("Only web links can be opened.".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn current_theme(cur: State<'_, theme::Current>) -> String {
+    cur.0.lock().unwrap().clone()
 }
 
 fn show_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window(MAIN) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
         let _ = w.unminimize();
-        let _ = w.show();
         let _ = w.set_focus();
     }
 }
 
-fn toggle_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window(MAIN) {
-        if w.is_visible().unwrap_or(false) {
-            let _ = w.hide();
-        } else {
-            show_main(app);
-        }
-    }
-}
-
-/// Light/dark: follow the desktop's colour preference (the freedesktop portal setting that GNOME,
-/// KDE and others publish) and keep following it when it changes. The CEF runtime maps the
-/// window theme to Chromium's colour scheme, i.e. CSS `prefers-color-scheme`, which Outlook uses
-/// when its theme is set to follow the system. OUTLOOK_THEME=light / dark forces one.
-#[cfg(target_os = "linux")]
-mod color_scheme {
-    use gio::glib::{prelude::*, Variant, VariantTy};
-    use gio::prelude::*;
-    use tauri::{AppHandle, Manager, Theme};
-
-    const PORTAL: &str = "org.freedesktop.portal.Desktop";
-    const PATH: &str = "/org/freedesktop/portal/desktop";
-    const IFACE: &str = "org.freedesktop.portal.Settings";
-    const NAMESPACE: &str = "org.freedesktop.appearance";
-    const KEY: &str = "color-scheme";
-
-    /// Portal values: 0 = no preference, 1 = prefer dark, 2 = prefer light.
-    fn to_theme(value: &Variant) -> Option<Theme> {
-        let mut v = value.clone();
-        while v.type_() == VariantTy::VARIANT {
-            v = v.as_variant()?;
-        }
-        match v.get::<u32>()? {
-            1 => Some(Theme::Dark),
-            2 => Some(Theme::Light),
-            _ => None,
-        }
-    }
-
-    /// Some(..) when the portal answered (its value may still be "no preference").
-    fn read(conn: &gio::DBusConnection) -> Option<Option<Theme>> {
-        let args = (NAMESPACE, KEY).to_variant();
-        // ReadOne (newer portals), then the deprecated Read.
-        for method in ["ReadOne", "Read"] {
-            if let Ok(reply) = conn.call_sync(
-                Some(PORTAL),
-                PATH,
-                IFACE,
-                method,
-                Some(&args),
-                None,
-                gio::DBusCallFlags::NONE,
-                2000,
-                None::<&gio::Cancellable>,
-            ) {
-                return Some(to_theme(&reply.child_value(0)));
-            }
-        }
-        None
-    }
-
-    /// GNOME's own setting, used when no portal answers (if the schema is installed).
-    fn gnome_settings() -> Option<gio::Settings> {
-        let schema = "org.gnome.desktop.interface";
-        let found = gio::SettingsSchemaSource::default()?.lookup(schema, true)?;
-        found.has_key(KEY).then(|| gio::Settings::new(schema))
-    }
-
-    fn gsettings_theme(settings: &gio::Settings) -> Option<Theme> {
-        match settings.string(KEY).as_str() {
-            "prefer-dark" => Some(Theme::Dark),
-            "prefer-light" => Some(Theme::Light),
-            _ => None,
-        }
-    }
-
-    /// No portal: follow GNOME's setting directly, live.
-    fn follow_gsettings(app: &AppHandle) {
-        let Some(settings) = gnome_settings() else {
-            return;
-        };
-        apply(&app, gsettings_theme(&settings));
-        let app = app.clone();
-        settings.connect_changed(Some(KEY), move |s, _| apply(&app, gsettings_theme(s)));
-        std::mem::forget(settings);
-    }
-
-    /// Every window's web content follows it (the CEF runtime maps a window's theme to
-    /// Chromium's colour scheme; no theme means "follow the system").
-    fn apply(app: &AppHandle, theme: Option<Theme>) {
-        app.set_theme(theme);
-        for window in app.webview_windows().values() {
-            let _ = window.set_theme(theme);
-        }
-    }
-
-    pub fn follow(app: &AppHandle) {
-        match std::env::var("OUTLOOK_THEME").as_deref() {
-            Ok("dark") => return apply(app, Some(Theme::Dark)),
-            Ok("light") => return apply(app, Some(Theme::Light)),
-            _ => {}
-        }
-        let Ok(conn) = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>) else {
-            return follow_gsettings(app);
-        };
-        // Portal answered: use it (it also covers KDE and others). Otherwise GNOME's setting.
-        match read(&conn) {
-            Some(t) => apply(&app, t),
-            None => return follow_gsettings(app),
-        }
-        let app = app.clone();
-        #[allow(deprecated)] // keeps the subscription for the life of the app
-        conn.signal_subscribe(
-            Some(PORTAL),
-            Some(IFACE),
-            Some("SettingChanged"),
-            Some(PATH),
-            Some(NAMESPACE),
-            gio::DBusSignalFlags::NONE,
-            move |_, _, _, _, _, params| {
-                let (ns, key) = (params.child_value(0), params.child_value(1));
-                if ns.str() == Some(NAMESPACE) && key.str() == Some(KEY) {
-                    // "No preference" falls back to the GTK theme (None).
-                    apply(&app, to_theme(&params.child_value(2)));
-                }
-            },
-        );
-        // Keep the connection (and the subscription) alive for the life of the app.
-        std::mem::forget(conn);
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-mod color_scheme {
-    pub fn follow(_app: &tauri::AppHandle) {}
-}
-
-/// Opens Chromium's own graphics report (is GPU rendering actually on?) in a separate window.
-fn open_gpu_info(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("gpu") {
-        let _ = w.show();
-        let _ = w.set_focus();
-        return;
-    }
-    let url: Url = "chrome://gpu".parse().expect("valid url");
-    let _ = WebviewWindowBuilder::new(app, "gpu", WebviewUrl::External(url))
-        .title("Outlook for Linux: graphics info")
-        .inner_size(900.0, 700.0)
-        .build();
-}
-
-fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    let start = std::env::var("OUTLOOK_URL").unwrap_or_else(|_| DEFAULT_URL.to_string());
-    let start: Url = start.parse().expect("OUTLOOK_URL is not a valid URL");
-    // Chromium is a browser Outlook supports, so its own user agent is used unless overridden.
-    let user_agent = std::env::var("OUTLOOK_USER_AGENT").ok();
-
-    let nav_app = app.clone();
-    let popup_app = app.clone();
-    let title_app = app.clone();
-
-    let mut builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(start))
-        .title("Outlook")
-        .inner_size(1280.0, 860.0)
-        .min_inner_size(800.0, 560.0);
-    if let Some(ua) = &user_agent {
-        builder = builder.user_agent(ua);
-    }
-    let window = builder
-        // New-mail and reminder notifications; anything else gets Chromium's default answer.
-        .on_permission_request(|_, kind| match kind {
-            PermissionKind::Notifications => PermissionResponse::Allow,
-            _ => PermissionResponse::Default,
-        })
-        // Links that would leave Outlook/Microsoft sign-in go to the default browser.
-        .on_navigation(move |url| {
-            if is_internal(url) {
-                true
-            } else {
-                open_external(&nav_app, url);
-                false
-            }
-        })
-        // target=_blank links (most links inside emails) and pop-outs.
-        .on_new_window(move |url, _features| {
-            if !is_internal(&url) {
-                open_external(&popup_app, &url);
-            }
-            // Keep everything in one window; internal pop-outs (e.g. "open in new window")
-            // simply don't open rather than spawning extra webviews.
-            NewWindowResponse::Deny
-        })
-        // Mirror Outlook's page title (it shows the folder and unread count) in the window title.
-        .on_document_title_changed(move |_window, title| {
-            if let Some(w) = title_app.get_webview_window(MAIN) {
-                let _ = w.set_title(&title);
-            }
-        })
-        .build()?;
-
-    // Closing the window hides it to the tray so new-mail notifications keep coming.
-    let hide_handle = window.clone();
-    window.on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { api, .. } = event {
-            api.prevent_close();
-            let _ = hide_handle.hide();
-        }
-    });
-
-    Ok(window)
-}
-
-fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let toggle = MenuItem::with_id(app, "toggle", "Show / Hide Outlook", true, None::<&str>)?;
-    let reload = MenuItem::with_id(app, "reload", "Reload", true, None::<&str>)?;
-    let gpu = MenuItem::with_id(app, "gpu", "Graphics info", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&toggle, &reload, &gpu, &quit])?;
-
-    TrayIconBuilder::with_id("tray")
-        .icon(
-            app.default_window_icon()
-                .cloned()
-                .expect("missing app icon"),
-        )
-        .tooltip("Outlook")
-        .menu(&menu)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "toggle" => toggle_main(app),
-            "reload" => {
-                if let Some(w) = app.get_webview_window(MAIN) {
-                    let _ = w.eval("location.reload()");
-                }
-            }
-            "gpu" => open_gpu_info(app),
-            "quit" => app.exit(0),
-            _ => {}
-        })
-        .build(app)?;
-    Ok(())
-}
-
-#[tauri_runtime_cef::cef_entry_point]
 fn main() {
-    let runtime = tauri_runtime_cef::Cef::default()
-        // Stay signed in to Outlook across restarts.
-        .persist_session_cookies(true);
+    let auth: AuthState = Arc::new(Auth::new());
     tauri::Builder::default()
-        .runtime(runtime)
-        // Launching it again just brings the existing window forward.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main(app)
-        }))
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)))
         .plugin(tauri_plugin_opener::init())
-        .setup(|app| {
+        .plugin(tauri_plugin_notification::init())
+        .manage(auth.clone())
+        .manage(theme::Current::default())
+        .invoke_handler(tauri::generate_handler![
+            status,
+            save_config,
+            sign_in,
+            sign_out,
+            graph,
+            save_attachment,
+            open_url,
+            current_theme
+        ])
+        .setup(move |app| {
             let handle = app.handle().clone();
-            build_main_window(&handle)?;
-            color_scheme::follow(&handle);
-            build_tray(&handle)?;
+            theme::follow(&handle);
+
+            // Tray: closing the window keeps the app running so new-mail notifications go on.
+            // OUTLOOK_NO_TRAY=1 makes closing the window quit instead.
+            if std::env::var("OUTLOOK_NO_TRAY").is_err() {
+                let show = MenuItem::with_id(app, "show", "Show Outlook Native", true, None::<&str>)?;
+                let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+                let menu = Menu::with_items(app, &[&show, &quit])?;
+                let mut tray = TrayIconBuilder::with_id("main")
+                    .tooltip("Outlook Native")
+                    .menu(&menu)
+                    .on_menu_event(|app, event| match event.id.as_ref() {
+                        "show" => show_main(app),
+                        "quit" => app.exit(0),
+                        _ => {}
+                    });
+                if let Some(icon) = app.default_window_icon() {
+                    tray = tray.icon(icon.clone());
+                }
+                if tray.build(app).is_ok() {
+                    if let Some(w) = app.get_webview_window("main") {
+                        let w2 = w.clone();
+                        w.on_window_event(move |e| {
+                            if let WindowEvent::CloseRequested { api, .. } = e {
+                                api.prevent_close();
+                                let _ = w2.hide();
+                            }
+                        });
+                    }
+                }
+            }
+
+            mailwatch::start(handle, auth.clone());
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("error while running Outlook for Linux");
+        .expect("error while running Outlook Native");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guid_check() {
+        assert!(looks_like_guid("9e5f94bc-e8a4-4e73-b8be-63364c29d753"));
+        assert!(!looks_like_guid("not-a-guid"));
+        assert!(!looks_like_guid("9e5f94bc-e8a4-4e73-b8be-63364c29d75"));
+    }
+
+    #[test]
+    fn attachment_names() {
+        assert_eq!(safe_name("../../etc/passwd"), "_.._etc_passwd");
+        assert_eq!(safe_name(".bashrc"), "bashrc");
+        assert_eq!(safe_name("  "), "attachment");
+        assert_eq!(safe_name("Report Q4.pdf"), "Report Q4.pdf");
+    }
 }

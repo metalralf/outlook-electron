@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Outlook Native</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <!-- First run: which app registration to sign in with. -->
+  <section id="setup" class="screen" hidden>
+    <div class="card">
+      <h1>Set up Outlook Native</h1>
+      <p>This app reads your mail through Microsoft Graph, so it needs an <b>app registration</b> in
+        Microsoft Entra ID (Azure AD) to sign in with. Your IT department can create one, or you can
+        if your company lets users register apps.</p>
+      <details>
+        <summary>What the app registration needs</summary>
+        <ol>
+          <li>Supported account types: this organisation only (or any organisation).</li>
+          <li>Authentication &gt; Add a platform &gt; <b>Mobile and desktop applications</b>, redirect URI
+            <code>http://localhost</code>.</li>
+          <li>Authentication &gt; Advanced settings &gt; <b>Allow public client flows: Yes</b>. No client secret.</li>
+          <li>API permissions (Microsoft Graph, delegated): <code>User.Read</code>, <code>Mail.ReadWrite</code>,
+            <code>Mail.Send</code>, <code>offline_access</code>. If users can't consent themselves, an admin
+            clicks <b>Grant admin consent</b>.</li>
+        </ol>
+      </details>
+      <form id="setup-form">
+        <label>Application (client) ID
+          <input id="client-id" required autocomplete="off" spellcheck="false"
+                 placeholder="00000000-0000-0000-0000-000000000000">
+        </label>
+        <label>Directory (tenant) ID or domain <span class="muted">(optional)</span>
+          <input id="tenant" autocomplete="off" spellcheck="false" placeholder="organizations">
+        </label>
+        <p id="setup-error" class="error" hidden></p>
+        <button type="submit" class="primary">Save and sign in</button>
+      </form>
+    </div>
+  </section>
+
+  <section id="signin" class="screen" hidden>
+    <div class="card">
+      <h1>Outlook Native</h1>
+      <p>Sign in with your work or school account. The Microsoft sign-in page opens in your browser.</p>
+      <p id="signin-wait" class="muted" hidden>Waiting for you to finish signing in in the browser…</p>
+      <div id="signin-error" class="error" hidden></div>
+      <div class="row">
+        <button id="signin-btn" class="primary">Sign in with Microsoft</button>
+        <button id="change-app" class="link">Change app registration</button>
+      </div>
+    </div>
+  </section>
+
+  <main id="app" hidden>
+    <nav id="sidebar">
+      <button id="compose-btn" class="primary wide">New message</button>
+      <ul id="folders" class="tree"></ul>
+      <div id="account">
+        <span id="account-name" class="muted"></span>
+        <button id="signout-btn" class="link">Sign out</button>
+      </div>
+    </nav>
+
+    <section id="list-pane">
+      <header class="toolbar">
+        <input id="search" type="search" placeholder="Search this folder">
+        <button id="refresh-btn" class="icon" title="Refresh (F5)">⟳</button>
+      </header>
+      <h2 id="folder-title"></h2>
+      <ul id="messages"></ul>
+      <button id="more-btn" class="link wide" hidden>Load more</button>
+      <p id="list-status" class="muted center"></p>
+    </section>
+
+    <section id="reader">
+      <div id="reader-empty" class="muted center">Select a message to read it.</div>
+      <article id="reader-msg" hidden>
+        <header>
+          <h1 id="r-subject"></h1>
+          <div class="row spread">
+            <div>
+              <div id="r-from"></div>
+              <div id="r-to" class="muted small"></div>
+            </div>
+            <time id="r-date" class="muted small"></time>
+          </div>
+          <div class="row actions">
+            <button data-act="reply">Reply</button>
+            <button data-act="replyAll">Reply all</button>
+            <button data-act="forward">Forward</button>
+            <button data-act="unread">Mark unread</button>
+            <button data-act="delete">Delete</button>
+          </div>
+          <div id="r-images" class="notice" hidden>
+            Pictures from the internet are blocked to protect your privacy.
+            <button id="show-images" class="link">Show pictures</button>
+          </div>
+          <ul id="r-attachments" class="attachments"></ul>
+        </header>
+        <iframe id="r-body" sandbox="allow-same-origin" referrerpolicy="no-referrer" title="Message"></iframe>
+      </article>
+    </section>
+  </main>
+
+  <dialog id="compose">
+    <form id="compose-form" method="dialog">
+      <h2 id="c-title">New message</h2>
+      <label>To <input id="c-to" spellcheck="false" placeholder="name@example.com; other@example.com"></label>
+      <label>Cc <input id="c-cc" spellcheck="false"></label>
+      <label id="c-subject-row">Subject <input id="c-subject"></label>
+      <textarea id="c-body" rows="14"></textarea>
+      <p id="c-note" class="muted small" hidden>The original message is quoted below your text automatically.</p>
+      <p id="c-error" class="error" hidden></p>
+      <div class="row end">
+        <button type="button" id="c-cancel">Discard</button>
+        <button type="submit" id="c-send" class="primary">Send</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" hidden></div>
+</body>
+</html>

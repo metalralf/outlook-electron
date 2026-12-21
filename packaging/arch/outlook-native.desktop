@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Outlook Native
+GenericName=Mail Client
+Comment=Lightweight Microsoft 365 mail client
+Exec=outlook-native
+Icon=outlook-native
+Terminal=false
+Categories=Office;Email;Network;
+Keywords=mail;email;outlook;microsoft;365;exchange;
+StartupWMClass=outlook-native

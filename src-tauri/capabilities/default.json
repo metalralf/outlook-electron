@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The main window: core events only. Graph access, sign-in and opening links go through the app's own commands.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

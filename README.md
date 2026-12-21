@@ -1,96 +1,135 @@
-# Outlook for Linux (Tauri)
+# Outlook Native (Microsoft Graph)
 
-Outlook on the web in its own desktop window, rendered by Chromium through Tauri's CEF runtime
-(Tauri 3, currently alpha). Up to v0.2.0 it used the system's WebKitGTK, which was small but too
-slow for Outlook; Chromium makes it as fast as Outlook in Chrome/Edge, at ~140 MB installed.
+A small native mail client for **work and school Microsoft 365 accounts** on Linux. Instead of running
+Outlook on the web, it talks to Microsoft Graph directly and draws its own simple three-pane UI
+(Tauri 2 with the system WebKitGTK, no bundled browser), so it starts fast and stays light:
+the binary is a few MB and it idles at a fraction of a browser's memory.
 
-## What it does
+> This branch is one of several takes on "Outlook on Linux". `main` holds the Outlook-on-the-web
+> window; this branch is the Graph client.
 
-- Opens Outlook on the web (work/school accounts by default)
-- Stays signed in across restarts
-- Allows desktop notifications for new mail and reminders (and no other permissions)
-- Closing the window hides it to the tray; quit from the tray menu
-- Links in emails open in your default browser; Microsoft sign-in stays in the app
-- Window title follows Outlook's page title
-- Launching it twice just brings the existing window forward
+## What it does (v0.1)
 
-## Build
+- Signs in with your Microsoft account in your normal browser (OAuth 2.0 authorization code + PKCE)
+  and stays signed in; the sign-in is kept in the desktop keyring
+- Folder list with unread counts, including subfolders
+- Message list with paging and per-folder search
+- Reads HTML mail safely: no scripts, and pictures from the internet are blocked until you click
+  **Show pictures** (they're how senders track opens). Embedded pictures show normally.
+- Attachments: click to save into Downloads
+- New message, Reply, Reply all, Forward (plain text; Outlook quotes the original underneath)
+- Mark unread, Delete (moves to Deleted Items; deleting from there is permanent after a confirm)
+- Desktop notification for new mail in the Inbox (checked every minute)
+- Follows the desktop's light/dark setting, live
+- Closing the window keeps it running in the tray so notifications keep coming; quit from the tray menu
+- Shortcuts: `Ctrl+N` new message, `F5` refresh, `Delete` delete
 
-Needs Rust, Node.js and GTK 4 development files (Debian/Ubuntu: `libgtk-4-dev`). The first build
-downloads Chromium (CEF, about 1 GB) into `~/.cache/tauri-cef`.
+Not yet: calendar, contacts, rich-text compose, attachments on outgoing mail, drafts, offline cache,
+moving mail between folders. Those are all reachable through the same Graph API.
 
-```bash
-npx @tauri-apps/cli@3.0.0-alpha.7 build   # .deb / .rpm / .AppImage in src-tauri/target/release/bundle/
-```
+## Before you can sign in: the app registration
 
-## Downloads / CI
+Every app that reads Microsoft 365 mail through Graph signs in **as an app registered in Microsoft
+Entra ID** (formerly Azure AD), and your organisation decides which apps may read mailboxes. This is
+the one step that may need your IT department. There's no way around it that doesn't involve
+borrowing another company's app identity.
 
-Every push to `main` builds `.deb`, `.rpm` and `.AppImage` on GitHub Actions; grab them from the
-run's **Artifacts**.
+### What to ask for (or do yourself)
 
-**Releases happen automatically.** When a push to `main` carries a version (in
-`src-tauri/tauri.conf.json`) that has no release yet, the Build run creates the tag `v<version>`
-and a GitHub release with these files attached:
+Create an app registration (Entra admin center > **Identity > Applications > App registrations > New
+registration**):
 
-- `outlook-tauri_<version>_amd64.deb`
-- `outlook-tauri-<version>.x86_64.rpm`
-- `outlook-tauri_<version>_amd64.AppImage`
-- `SHA256SUMS`
+1. **Name:** anything, e.g. "Outlook Native".
+2. **Supported account types:** "Accounts in this organizational directory only" is enough.
+3. **Redirect URI:** platform **Public client/native (mobile & desktop)**, value `http://localhost`.
+   (Or later: **Authentication > Add a platform > Mobile and desktop applications**.)
+4. **Authentication > Advanced settings > Allow public client flows: Yes.** No client secret is
+   used or needed.
+5. **API permissions > Add a permission > Microsoft Graph > Delegated:** `User.Read`,
+   `Mail.ReadWrite`, `Mail.Send`, `offline_access` (plus `openid` and `profile`, which are usually there already).
 
-So to ship a new version, bump `version` in `src-tauri/tauri.conf.json` (and `src-tauri/Cargo.toml`)
-and push. Pushes that don't change the version just build.
+Then copy its **Application (client) ID** and **Directory (tenant) ID** from the Overview page and
+paste them into the app's first-run screen.
 
-Manual fallback: **Actions > Release > Run workflow** releases any version you type in.
-It refuses a version that's already been released. (Publishing a release by hand under
-**Releases > Draft a new release** still works too; the Build workflow attaches the files then.)
+### Will my company let me?
 
-## Arch Linux (yay / makepkg)
+That depends on two tenant settings, both of which only an admin can change:
 
-`packaging/aur/` has a PKGBUILD for **outlook-tauri-bin**, which repackages the `.deb` from a
-GitHub release. Once a release exists:
+- **Can users register apps?** (Entra > Users > User settings > "Users can register applications").
+  It's on by default, so you can often do steps 1 to 5 yourself at https://entra.microsoft.com.
+  If it's off, IT has to create the registration.
+- **Can users consent to the permissions?** Many companies only let users consent to "low risk"
+  permissions, or to none. `Mail.ReadWrite` and `Mail.Send` usually aren't on that list. If the
+  sign-in page says "Need admin approval", IT has to open the registration's **API permissions**
+  and click **Grant admin consent for <your organisation>**. That's a one-click, reversible action
+  that only covers your users' *own* mailboxes (they're delegated permissions, not access to
+  everyone's mail).
 
-```bash
-cd packaging/aur
-updpkgsums          # fills in the .deb checksum (from pacman-contrib)
-yay -Bi .           # or: makepkg -si
-```
+A suggested message for IT:
 
-While this repo is private the download link needs a login, so first save
-`outlook-tauri_<version>_amd64.deb` from the release page into `packaging/aur/`; makepkg then uses
-that file instead of downloading it.
+> I'd like to use a desktop mail client on Linux that reads my own mailbox through Microsoft Graph.
+> Could you create (or approve) a public-client app registration with redirect URI
+> `http://localhost` and delegated Graph permissions User.Read, Mail.ReadWrite, Mail.Send and
+> offline_access, and grant admin consent? It only accesses the signed-in user's own mail. No
+> client secret and no application permissions are involved.
 
-When it's on the AUR it'll just be `yay -S outlook-tauri-bin`.
+Other things IT policies can block (the app explains each error when it happens):
 
-## Settings (environment variables)
+- **Conditional Access** requiring a compliant or managed device. Microsoft only treats Edge with
+  Intune as compliant on Linux, so no third-party client can sign in then (the browser-based
+  Outlook in `main` can't either).
+- **"Assignment required"** on the app: IT adds you under Enterprise applications > Users and groups.
+
+### Settings
+
+The first-run screen stores the IDs in `~/.config/outlook-native/config.json`. **Change app
+registration** on the sign-in screen edits them. Environment variables override the file:
 
 | Variable | What it does | Default |
 |---|---|---|
-| `OUTLOOK_URL` | Start page. Personal accounts: `https://outlook.live.com/mail/` | `https://outlook.office.com/mail/` |
-| `OUTLOOK_EXTRA_HOSTS` | Comma-separated extra domains to keep in-app, e.g. your company's SSO (`sso.example.com,example.okta.com`) | none |
-| `OUTLOOK_THEME` | `light` or `dark` to force one; otherwise it follows the desktop's light/dark setting live | system |
-| `OUTLOOK_USER_AGENT` | Override the user agent if Microsoft starts complaining | Chromium's own |
+| `OUTLOOK_CLIENT_ID` | Application (client) ID | from the setup screen |
+| `OUTLOOK_TENANT` | Directory (tenant) ID or domain, or `organizations` | `organizations` |
+| `OUTLOOK_POLL_SECONDS` | How often to check the Inbox for new mail (min 15) | `60` |
+| `OUTLOOK_THEME` | `light` or `dark` to force one | follows the desktop |
+| `OUTLOOK_NO_TRAY` | Set to anything to quit when the window closes (no tray icon) | tray on |
 
-## Light / dark mode
+The sign-in (a refresh token) goes into the Secret Service keyring (GNOME Keyring, KWallet,
+KeePassXC). Without a keyring it's kept in `~/.config/outlook-native/refresh-token`, readable only
+by you. **Sign out** removes it.
 
-The app follows your desktop's light/dark preference (GNOME, KDE and others publish it through
-the freedesktop portal) and switches live. Chromium reports it as CSS `prefers-color-scheme`, so
-Outlook follows it when Outlook's own theme setting (**Settings > General > Appearance**) is set to
-follow the system. If Outlook stays light, pick its dark mode there by hand.
+## Install
 
-## Graphics
+### Arch Linux
 
-The tray menu's **Graphics info** opens Chromium's `chrome://gpu` page, which shows whether GPU
-acceleration is on.
+Every push builds an Arch package in CI: open the run under **Actions > Build**, download
+**outlook-native-arch-…** from Artifacts, unzip it and install:
 
-## Known limits
+```bash
+sudo pacman -U outlook-native-0.1.0-1-x86_64.pkg.tar.zst
+```
 
-- **Company sign-in rules:** if your organisation requires a "compliant device", Microsoft only
-  accepts Microsoft Edge on Linux. Then this app can't sign in (neither can Firefox or Chrome).
-  Quick check: if Outlook works for you in Firefox, it should work here.
-- **Company SSO page opens in your browser instead of the app:** add its domain to
-  `OUTLOOK_EXTRA_HOSTS`.
-- **Tray icon clicks:** on Linux the tray only has a menu (Show / Hide, Reload, Graphics info, Quit); clicking
-  the icon itself does nothing. That's how Linux app indicators work.
-- **Pop-out windows** (Outlook's "open in new window") are blocked so it stays a single window.
-- Built on Tauri 3 alpha and its CEF runtime: expect the odd rough edge until Tauri 3 is stable.
-- Size: about 140 MB installed, since it carries its own Chromium.
+Or build it yourself from this checkout:
+
+```bash
+cd packaging/arch
+makepkg -si
+```
+
+### Debian / Ubuntu / Fedora / anything (AppImage)
+
+The same run's **outlook-native-deb-rpm-appimage-…** artifact has a `.deb`, an `.rpm` and an AppImage.
+
+## Build from source
+
+Needs Rust, Node.js (only for the Tauri CLI) and WebKitGTK 4.1 development files
+(Debian/Ubuntu: `libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev`; Arch:
+`webkit2gtk-4.1 libayatana-appindicator`).
+
+```bash
+npx @tauri-apps/cli@2 dev     # run it
+npx @tauri-apps/cli@2 build   # .deb / .rpm / AppImage in src-tauri/target/release/bundle/
+```
+
+The UI is plain HTML/CSS/JS in `ui/` (no build step). The Rust side (`src-tauri/src/`) does the
+sign-in (`auth.rs`), every Graph call (`graph.rs`, limited to the signed-in user's own `/me` data;
+the UI never sees a token), new-mail checks (`mailwatch.rs`) and light/dark (`theme.rs`).
