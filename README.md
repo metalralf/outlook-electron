@@ -20,7 +20,17 @@ on `main`.
 - Launching it twice just brings the existing window forward
 - Reports itself as plain Chrome, so Microsoft treats it as a supported browser
 
-## Install on Arch (yay / makepkg)
+## Install on Arch
+
+Download the package from the newest `electron-v…` prerelease on the Releases page, then install
+the downloaded file (pacman won't install straight from the URL, since there's no `.sig` file):
+
+```bash
+curl -LO https://github.com/metalralf/outlook-tauri/releases/download/electron-v0.4.0-1/outlook-electron-0.4.0-1-any.pkg.tar.zst
+sudo pacman -U ./outlook-electron-0.4.0-1-any.pkg.tar.zst
+```
+
+### Build it yourself (yay / makepkg)
 
 Everything needed is in the `outlook-electron/` folder, PKGBUILD included, and builds without
 downloading anything except Arch's own `electron`:

@@ -74,6 +74,7 @@ jobs:
           pkgrel=$(sed -n 's/^pkgrel=//p' outlook-electron/PKGBUILD)
           tag="electron-v$pkgver-$pkgrel"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "ver=$pkgver-$pkgrel" >> "$GITHUB_OUTPUT"
           code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GITHUB_TOKEN" \
             "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$tag")
           if [ "$code" = 404 ]; then echo "new=true" >> "$GITHUB_OUTPUT"; else echo "$tag already released"; fi
@@ -93,6 +94,10 @@ jobs:
           body: |
             Outlook on the web on Arch's shared system `electron` package.
 
-            Install: `sudo pacman -U outlook-electron-*-any.pkg.tar.zst` (pulls in Arch's `electron`).
+            Install (pulls in Arch's `electron`). Download first: pacman refuses a URL without a .sig file.
+            ```
+            curl -LO https://github.com/${{ github.repository }}/releases/download/${{ steps.pre.outputs.tag }}/outlook-electron-${{ steps.pre.outputs.ver }}-any.pkg.tar.zst
+            sudo pacman -U ./outlook-electron-*-any.pkg.tar.zst
+            ```
             Or unpack `outlook-electron-pkgbuild.tar.gz` and run `yay -Bi .` in it.
           files: out/*
