@@ -23,11 +23,14 @@ jobs:
         run: |
           curl -fsSL https://download.ladybird.org/releases.json -o releases.json || true
           echo "::group::releases.json"; cat releases.json || true; echo; echo "::endgroup::"
-          url=$(jq -r '[.. | strings | select(test("Linux-x86_64\\.AppImage$"))][0] // empty' releases.json 2>/dev/null || true)
+          entry=$(jq -c '[.. | objects | select(.platform? == "Linux" and .architecture? == "x86_64" and ((.name? // "") | endswith(".AppImage")))][0] // empty' releases.json 2>/dev/null || true)
+          url=$(jq -r '.url // empty' <<<"${entry:-null}")
+          want=$(jq -r '.sha256 // empty' <<<"${entry:-null}")
           url=${url:-https://download.ladybird.org/linux/latest/ladybird-Linux-x86_64.AppImage}
           echo "AppImage: $url"
           curl -fL "$url" -o ladybird.AppImage
           sha256sum ladybird.AppImage | tee ladybird.sha256
+          [ -z "$want" ] || echo "$want  ladybird.AppImage" | sha256sum -c
           chmod +x ladybird.AppImage
           ./ladybird.AppImage --appimage-extract >/dev/null
           echo "::group::files"; find squashfs-root -maxdepth 3 -type f -perm -u+x | head -50; echo "::endgroup::"
@@ -81,7 +84,7 @@ jobs:
           {
             echo "### Outlook in Ladybird"
             echo "AppImage: ${{ steps.lb.outputs.url }}"; echo
-            echo '```'; cat ladybird.sha256 out/*.notes out/webdriver-report.txt 2>/dev/null; echo '```'
+            echo '```'; cat ladybird.sha256 out/*.notes out/webdriver-report.txt 2>/dev/null || true; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
@@ -92,3 +95,42 @@ jobs:
             out/
             releases.json
             ladybird.sha256
+
+  arch-package:
+    # Builds the Arch package from ladybird/PKGBUILD on Arch itself, installs it, checks that
+    # every bundled library resolves, and opens Outlook through the installed launcher.
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and install the package
+        run: |
+          pacman -Syu --noconfirm --needed base-devel xorg-server-xvfb imagemagick ttf-dejavu
+          useradd -m builder
+          cp -r ladybird /home/builder/pkg && chown -R builder /home/builder/pkg
+          pacman -S --noconfirm --needed $(bash -c 'source ladybird/PKGBUILD; echo "${depends[@]}"')
+          su builder -c 'cd ~/pkg && makepkg --noconfirm'
+          pacman -U --noconfirm /home/builder/pkg/outlook-ladybird-*.pkg.tar.zst
+          mkdir -p out && cp /home/builder/pkg/outlook-ladybird-*.pkg.tar.zst out/
+          pacman -Qi outlook-ladybird | tee out/pacman-Qi.txt
+      - name: Check bundled libraries resolve
+        run: |
+          cd /opt/outlook-ladybird/ladybird
+          for f in $(find usr/bin usr/lib* -type f \( -perm -u+x -o -name '*.so*' \)); do
+            ldd "$f" 2>/dev/null | grep 'not found' | sed "s|^|$f: |"
+          done | sort -u > "$GITHUB_WORKSPACE/out/missing-libs.txt"
+          echo "Unresolved libraries: $(wc -l < "$GITHUB_WORKSPACE/out/missing-libs.txt")"
+          head -40 "$GITHUB_WORKSPACE/out/missing-libs.txt"
+      - name: Open Outlook with the installed launcher
+        run: |
+          useradd -m tester
+          chmod 777 out
+          su tester -c "cd '$PWD' && xvfb-run -a -s '-screen 0 1280x800x24' bash -c '
+            outlook-ladybird > out/launcher.log 2>&1 & pid=\$!
+            sleep 45; import -window root out/launcher-45s.png; kill \$pid'" || true
+          tail -50 out/launcher.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: outlook-ladybird-arch-package
+          path: out/

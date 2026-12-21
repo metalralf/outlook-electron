@@ -1,0 +1,46 @@
+# Maintainer: Rudolf Kapitány <metalralf at users dot noreply dot github dot com>
+# Experimental: Outlook on the web in Ladybird. Bundles Ladybird's official Linux AppImage
+# (alpha), unpacked into /opt so it needs no FUSE, and a launcher with its own profile.
+pkgname=outlook-ladybird
+pkgver=2026.51.2 # the bundled Ladybird release
+pkgrel=1
+pkgdesc="Outlook on the web in the Ladybird browser (experimental, Ladybird alpha bundled)"
+arch=('x86_64')
+url="https://github.com/metalralf/outlook-tauri"
+license=('MIT' 'BSD-2-Clause')
+depends=('glibc' 'fontconfig' 'libglvnd' 'libx11' 'libxkbcommon-x11' 'xcb-util-cursor'
+         'hicolor-icon-theme')
+options=('!strip' '!debug')
+_appimage="ladybird-$pkgver-Linux-x86_64.AppImage"
+source=("$_appimage::https://download.ladybird.org/linux/$pkgver/$_appimage"
+        "outlook-ladybird"
+        "outlook-ladybird.desktop"
+        "outlook-ladybird.png"
+        "LICENSE")
+noextract=("$_appimage")
+sha256sums=('4e0bff73fc36dd42d5a626a5d56d4910b2d2e05ece7bff8da9eba9bf998d5a3d'
+            'a12465137ffd5bc26d851312c1b8453f33305d99741f0515ebb670a13b0007b3'
+            '3f1fe4fa446bfba9baf671cf355a130e211468e092ee2a893c9cfa7e3a7081d7'
+            'b6a48725e0af3711ce94aac7334ad35860d6c73b112c63886f9da0dc861ddbe5'
+            '4a6601ca097dd14257c09c67f2ab1d681b569222717598e471015cda8724adea')
+
+prepare() {
+  rm -rf squashfs-root
+  chmod +x "$_appimage"
+  # An AppImage can unpack itself, without FUSE.
+  "./$_appimage" --appimage-extract >/dev/null
+}
+
+package() {
+  install -d "$pkgdir/opt/$pkgname"
+  cp -a squashfs-root "$pkgdir/opt/$pkgname/ladybird"
+  chmod -R u+rwX,go+rX,go-w "$pkgdir/opt/$pkgname/ladybird"
+
+  install -Dm755 outlook-ladybird "$pkgdir/usr/bin/outlook-ladybird"
+  install -Dm644 outlook-ladybird.desktop "$pkgdir/usr/share/applications/outlook-ladybird.desktop"
+  install -Dm644 outlook-ladybird.png "$pkgdir/usr/share/icons/hicolor/128x128/apps/outlook-ladybird.png"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  # Ladybird's own licence, from the AppImage.
+  find squashfs-root -maxdepth 4 -iname 'LICENSE*' -print -quit |
+    xargs -r -I{} install -Dm644 {} "$pkgdir/usr/share/licenses/$pkgname/LICENSE.ladybird"
+}
