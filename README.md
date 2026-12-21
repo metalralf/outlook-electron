@@ -76,7 +76,26 @@ When it's on the AUR it'll just be `yay -S outlook-tauri-bin`.
 |---|---|---|
 | `OUTLOOK_URL` | Start page. Personal accounts: `https://outlook.live.com/mail/` | `https://outlook.office.com/mail/` |
 | `OUTLOOK_EXTRA_HOSTS` | Comma-separated extra domains to keep in-app, e.g. your company's SSO (`sso.example.com,example.okta.com`) | none |
+| `OUTLOOK_THEME` | `light` or `dark` to force one; otherwise it follows the desktop's light/dark setting live | system |
+| `OUTLOOK_GPU` | `auto` lets WebKit decide, `off` forces CPU rendering | GPU always on |
+| `OUTLOOK_SMOOTH_SCROLLING` | `1` turns WebKit's animated scrolling back on (it's off because it feels laggy) | off |
+| `OUTLOOK_SAFE_GRAPHICS` | `1` disables WebKit's DMABUF renderer: fixes blank/flickering windows on some (mostly NVIDIA) setups, but is slower | off |
 | `OUTLOOK_USER_AGENT` | Override the user agent if Microsoft starts complaining | Firefox 146 on Linux |
+
+## Light / dark mode
+
+The app follows your desktop's light/dark preference (GNOME, KDE and others publish it through
+the freedesktop portal) and switches live. The page reports it as CSS `prefers-color-scheme`, so
+Outlook follows it when Outlook's own theme setting (**Settings > General > Appearance**) is set to
+follow the system. If Outlook stays light, pick its dark mode there by hand.
+
+## Speed
+
+WebKitGTK is noticeably slower than Chromium on a heavy page like Outlook. The app turns GPU
+rendering on and animated scrolling off, which helps most. If it still feels slow, open the tray
+menu's **Graphics info** window: if "Hardware accelerated" or the DMABUF renderer shows as
+disabled, your GPU driver setup is the bottleneck. NVIDIA on Wayland gets
+`__NV_DISABLE_EXPLICIT_SYNC=1` automatically.
 
 ## Known limits
 
@@ -85,7 +104,7 @@ When it's on the AUR it'll just be `yay -S outlook-tauri-bin`.
   Quick check: if Outlook works for you in Firefox, it should work here.
 - **Company SSO page opens in your browser instead of the app:** add its domain to
   `OUTLOOK_EXTRA_HOSTS`.
-- **Tray icon clicks:** on Linux the tray only has a menu (Show / Hide, Reload, Quit); clicking
+- **Tray icon clicks:** on Linux the tray only has a menu (Show / Hide, Reload, Graphics info, Quit); clicking
   the icon itself does nothing. That's how Linux app indicators work.
 - **Pop-out windows** (Outlook's "open in new window") are blocked so it stays a single window.
 - Rendering is WebKit, so very rarely something may look slightly different from Chrome/Firefox.

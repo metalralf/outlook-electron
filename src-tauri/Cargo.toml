@@ -1,6 +1,6 @@
 [package]
 name = "outlook-tauri"
-version = "0.1.0"
+version = "0.2.0"
 description = "Lightweight Outlook on the web wrapper for Linux, built with Tauri"
 edition = "2021"
 license = "MIT"
@@ -14,7 +14,7 @@ tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = "2.0"
+webkit2gtk = { version = "2.0", features = ["v2_40"] }
 
 [profile.release]
 codegen-units = 1

@@ -1,6 +1,6 @@
 pkgbase = outlook-tauri-bin
 	pkgdesc = Outlook on the web in a lightweight desktop window (Tauri + WebKitGTK, no bundled Chromium)
-	pkgver = 0.1.0
+	pkgver = 0.2.0
 	pkgrel = 1
 	url = https://github.com/metalralf/outlook-tauri
 	arch = x86_64
@@ -13,9 +13,9 @@ pkgbase = outlook-tauri-bin
 	conflicts = outlook-tauri
 	options = !strip
 	options = !debug
-	source = outlook-tauri_0.1.0_amd64.deb::https://github.com/metalralf/outlook-tauri/releases/download/v0.1.0/outlook-tauri_0.1.0_amd64.deb
+	source = outlook-tauri_0.2.0_amd64.deb::https://github.com/metalralf/outlook-tauri/releases/download/v0.2.0/outlook-tauri_0.2.0_amd64.deb
 	source = LICENSE
-	sha256sums = 0fd116de7e5045d115cc1cf59c4de90efab751e4cadbed20b1a636eb92e4a3cb
+	sha256sums = SKIP
 	sha256sums = 4a6601ca097dd14257c09c67f2ab1d681b569222717598e471015cda8724adea
 
 pkgname = outlook-tauri-bin

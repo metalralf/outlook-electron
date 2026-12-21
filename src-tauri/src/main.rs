@@ -89,6 +89,196 @@ fn toggle_main(app: &AppHandle) {
     }
 }
 
+/// Speed settings for WebKitGTK.
+/// - GPU rendering always on (OUTLOOK_GPU=auto lets WebKit decide, OUTLOOK_GPU=off forces CPU).
+/// - Animated "smooth" scrolling off: in WebKitGTK it adds noticeable lag to every wheel/keyboard
+///   scroll, which makes Outlook's long message lists feel sluggish. OUTLOOK_SMOOTH_SCROLLING=1
+///   turns it back on.
+#[cfg(target_os = "linux")]
+fn tune_webview(window: &WebviewWindow) -> tauri::Result<()> {
+    window.with_webview(|wv| {
+        use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+        let Some(settings) = wv.inner().settings() else {
+            return;
+        };
+        let policy = match std::env::var("OUTLOOK_GPU").as_deref() {
+            Ok("auto") => HardwareAccelerationPolicy::OnDemand,
+            Ok("off") | Ok("never") | Ok("0") => HardwareAccelerationPolicy::Never,
+            _ => HardwareAccelerationPolicy::Always,
+        };
+        settings.set_hardware_acceleration_policy(policy);
+        settings.set_enable_smooth_scrolling(env_flag("OUTLOOK_SMOOTH_SCROLLING"));
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn tune_webview(_window: &WebviewWindow) -> tauri::Result<()> {
+    Ok(())
+}
+
+fn env_flag(name: &str) -> bool {
+    matches!(
+        std::env::var(name).as_deref().map(str::to_lowercase).as_deref(),
+        Ok("1") | Ok("true") | Ok("yes") | Ok("on")
+    )
+}
+
+/// Graphics workarounds that have to be set before WebKit starts. Must run before any thread
+/// is spawned (start of main).
+#[cfg(target_os = "linux")]
+fn graphics_env() {
+    let set_default = |key: &str, value: &str| {
+        if std::env::var_os(key).is_none() {
+            std::env::set_var(key, value);
+        }
+    };
+    // NVIDIA proprietary driver on Wayland: avoids the "Error 71" crash/freeze with no speed cost
+    // (recommended by Tauri's Linux graphics guide).
+    let nvidia = std::path::Path::new("/sys/module/nvidia").exists();
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    if nvidia && wayland {
+        set_default("__NV_DISABLE_EXPLICIT_SYNC", "1");
+    }
+    // Opt-in fallback for blank windows / flicker. Slower, so it is never on by default.
+    if env_flag("OUTLOOK_SAFE_GRAPHICS") {
+        set_default("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn graphics_env() {}
+
+/// Light/dark: follow the desktop's colour preference (the freedesktop portal setting that GNOME,
+/// KDE and others publish) and keep following it when it changes. WebKit maps the GTK dark
+/// preference to CSS `prefers-color-scheme`, which Outlook uses when its theme is set to follow
+/// the system. OUTLOOK_THEME=light / dark forces one.
+#[cfg(target_os = "linux")]
+mod color_scheme {
+    use tauri::{AppHandle, Theme};
+    use webkit2gtk::gio::{self, prelude::*};
+    use webkit2gtk::glib::{Variant, VariantTy};
+
+    const PORTAL: &str = "org.freedesktop.portal.Desktop";
+    const PATH: &str = "/org/freedesktop/portal/desktop";
+    const IFACE: &str = "org.freedesktop.portal.Settings";
+    const NAMESPACE: &str = "org.freedesktop.appearance";
+    const KEY: &str = "color-scheme";
+
+    /// Portal values: 0 = no preference, 1 = prefer dark, 2 = prefer light.
+    fn to_theme(value: &Variant) -> Option<Theme> {
+        let mut v = value.clone();
+        while v.type_() == VariantTy::VARIANT {
+            v = v.as_variant()?;
+        }
+        match v.get::<u32>()? {
+            1 => Some(Theme::Dark),
+            2 => Some(Theme::Light),
+            _ => None,
+        }
+    }
+
+    /// Some(..) when the portal answered (its value may still be "no preference").
+    fn read(conn: &gio::DBusConnection) -> Option<Option<Theme>> {
+        let args = (NAMESPACE, KEY).to_variant();
+        // ReadOne (newer portals), then the deprecated Read.
+        for method in ["ReadOne", "Read"] {
+            if let Ok(reply) = conn.call_sync(
+                Some(PORTAL),
+                PATH,
+                IFACE,
+                method,
+                Some(&args),
+                None,
+                gio::DBusCallFlags::NONE,
+                2000,
+                None::<&gio::Cancellable>,
+            ) {
+                return Some(to_theme(&reply.child_value(0)));
+            }
+        }
+        None
+    }
+
+    /// GNOME's own setting, used when no portal answers (if the schema is installed).
+    fn gnome_settings() -> Option<gio::Settings> {
+        let schema = "org.gnome.desktop.interface";
+        let found = gio::SettingsSchemaSource::default()?.lookup(schema, true)?;
+        found.has_key(KEY).then(|| gio::Settings::new(schema))
+    }
+
+    fn gsettings_theme(settings: &gio::Settings) -> Option<Theme> {
+        match settings.string(KEY).as_str() {
+            "prefer-dark" => Some(Theme::Dark),
+            "prefer-light" => Some(Theme::Light),
+            _ => None,
+        }
+    }
+
+    /// No portal: follow GNOME's setting directly, live.
+    fn follow_gsettings(app: &AppHandle) {
+        let Some(settings) = gnome_settings() else {
+            return;
+        };
+        app.set_theme(gsettings_theme(&settings));
+        let app = app.clone();
+        settings.connect_changed(Some(KEY), move |s, _| app.set_theme(gsettings_theme(s)));
+        std::mem::forget(settings);
+    }
+
+    pub fn follow(app: &AppHandle) {
+        match std::env::var("OUTLOOK_THEME").as_deref() {
+            Ok("dark") => return app.set_theme(Some(Theme::Dark)),
+            Ok("light") => return app.set_theme(Some(Theme::Light)),
+            _ => {}
+        }
+        let Ok(conn) = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>) else {
+            return follow_gsettings(app);
+        };
+        // Portal answered: use it (it also covers KDE and others). Otherwise GNOME's setting.
+        match read(&conn) {
+            Some(t) => app.set_theme(t),
+            None => return follow_gsettings(app),
+        }
+        let app = app.clone();
+        conn.signal_subscribe(
+            Some(PORTAL),
+            Some(IFACE),
+            Some("SettingChanged"),
+            Some(PATH),
+            Some(NAMESPACE),
+            gio::DBusSignalFlags::NONE,
+            move |_, _, _, _, _, params| {
+                let (ns, key) = (params.child_value(0), params.child_value(1));
+                if ns.str() == Some(NAMESPACE) && key.str() == Some(KEY) {
+                    // "No preference" falls back to the GTK theme (None).
+                    app.set_theme(to_theme(&params.child_value(2)));
+                }
+            },
+        );
+        // Keep the connection (and the subscription) alive for the life of the app.
+        std::mem::forget(conn);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+mod color_scheme {
+    pub fn follow(_app: &tauri::AppHandle) {}
+}
+
+/// Opens WebKit's own graphics report (is GPU rendering actually on?) in a separate window.
+fn open_gpu_info(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("gpu") {
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    let url: Url = "webkit://gpu".parse().expect("valid url");
+    let _ = WebviewWindowBuilder::new(app, "gpu", WebviewUrl::External(url))
+        .title("Outlook for Linux: graphics info")
+        .inner_size(900.0, 700.0)
+        .build();
+}
+
 /// WebKitGTK denies permission requests that nobody answers. Allow desktop notifications
 /// (new mail, calendar reminders) and nothing else.
 #[cfg(target_os = "linux")]
@@ -154,6 +344,7 @@ fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .build()?;
 
     allow_notifications(&window)?;
+    tune_webview(&window)?;
 
     // Closing the window hides it to the tray so new-mail notifications keep coming.
     let hide_handle = window.clone();
@@ -170,8 +361,9 @@ fn build_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let toggle = MenuItem::with_id(app, "toggle", "Show / Hide Outlook", true, None::<&str>)?;
     let reload = MenuItem::with_id(app, "reload", "Reload", true, None::<&str>)?;
+    let gpu = MenuItem::with_id(app, "gpu", "Graphics info", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&toggle, &reload, &quit])?;
+    let menu = Menu::with_items(app, &[&toggle, &reload, &gpu, &quit])?;
 
     TrayIconBuilder::with_id("tray")
         .icon(app.default_window_icon().cloned().expect("missing app icon"))
@@ -184,6 +376,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     let _ = w.eval("location.reload()");
                 }
             }
+            "gpu" => open_gpu_info(app),
             "quit" => app.exit(0),
             _ => {}
         })
@@ -192,12 +385,14 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn main() {
+    graphics_env();
     tauri::Builder::default()
         // Launching it again just brings the existing window forward.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let handle = app.handle().clone();
+            color_scheme::follow(&handle);
             build_main_window(&handle)?;
             build_tray(&handle)?;
             Ok(())

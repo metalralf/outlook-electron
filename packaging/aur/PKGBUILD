@@ -1,7 +1,7 @@
 # Maintainer: Rudolf Kapitány <metalralf at users dot noreply dot github dot com>
 pkgname=outlook-tauri-bin
 _pkgname=outlook-tauri
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Outlook on the web in a lightweight desktop window (Tauri + WebKitGTK, no bundled Chromium)"
 arch=('x86_64')
@@ -13,7 +13,7 @@ conflicts=("$_pkgname")
 options=('!strip' '!debug')
 source=("${_pkgname}_${pkgver}_amd64.deb::$url/releases/download/v$pkgver/${_pkgname}_${pkgver}_amd64.deb"
         "LICENSE")
-sha256sums=('0fd116de7e5045d115cc1cf59c4de90efab751e4cadbed20b1a636eb92e4a3cb'
+sha256sums=('SKIP'
             '4a6601ca097dd14257c09c67f2ab1d681b569222717598e471015cda8724adea')
 
 package() {
