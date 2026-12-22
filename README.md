@@ -8,8 +8,8 @@ other app built on the same Electron version shares.
 For **Windows, macOS and other Linux distros** there are ordinary installers that carry their
 own Electron: see [Other platforms](#other-platforms).
 
-This branch is the Electron variant of the app. The Tauri + bundled-Chromium (CEF) version lives
-on `main`.
+Up to v0.3.0 this was a Tauri app with its own bundled Chromium (CEF); that code is still under
+the `v0.3.0` tag. The shared-Electron version replaced it because it's noticeably faster.
 
 ## What it does
 
@@ -25,11 +25,12 @@ on `main`.
 
 ## Install on Arch
 
-Download the package from the newest `electron-v…` prerelease on the Releases page, then install
-the downloaded file (pacman won't install straight from the URL, since there's no `.sig` file):
+Download the package from the [latest release](https://github.com/metalralf/outlook-tauri/releases/latest),
+then install the downloaded file (pacman won't install straight from the URL, since there's no
+`.sig` file):
 
 ```bash
-curl -LO https://github.com/metalralf/outlook-tauri/releases/download/electron-v0.5.0-1/outlook-electron-0.5.0-1-any.pkg.tar.zst
+curl -LO https://github.com/metalralf/outlook-tauri/releases/download/v0.5.0/outlook-electron-0.5.0-1-any.pkg.tar.zst
 sudo pacman -U ./outlook-electron-0.5.0-1-any.pkg.tar.zst
 ```
 
@@ -56,7 +57,7 @@ Arch's electron launcher reads (`electron39-flags.conf` for `electron39`, and so
 
 ## Other platforms
 
-Every prerelease tagged `electron-v…` on the Releases page carries:
+Every release on the [Releases page](https://github.com/metalralf/outlook-tauri/releases/latest) carries:
 
 | Platform | File | Notes |
 |---|---|---|
@@ -91,11 +92,12 @@ acceleration is on.
 
 ## CI
 
-Every push to a branch other than `main` builds the Arch package in an Arch Linux container
-(installs it with Arch's `electron` and starts it on a virtual display), builds the Windows, macOS
-and Linux installers, and publishes them all as a GitHub prerelease `electron-v<pkgver>-<pkgrel>`
-when that version has no release yet. To ship a new one, bump `pkgver` in the PKGBUILD and
-`version` in `package.json`. It never touches the releases from `main`.
+Every push builds the Arch package in an Arch Linux container (installs it with Arch's `electron`
+and starts it on a virtual display) and the Windows, macOS and Linux installers. When the version
+has no release yet, a push to `main` publishes them all as the latest release `v<pkgver>`, and a
+push to any other branch as a prerelease `electron-v<pkgver>-<pkgrel>`. To ship a new version,
+bump `pkgver` in `outlook-electron/PKGBUILD` and `version` in `outlook-electron/package.json`,
+then push to `main`.
 
 ## Known limits
 

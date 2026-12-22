@@ -2,10 +2,10 @@ name: Build (Arch package + Windows, macOS, Linux installers)
 
 # Arch: a tiny package on the system Electron, built and smoke-tested in an Arch container.
 # Windows / macOS / other Linux: installers that carry their own Electron (electron-builder).
-# Pushes publish everything as a GitHub prerelease, once per version. Never touches main's releases.
+# Pushes to main publish everything as the latest release v<version>; pushes to other branches
+# as a prerelease electron-v<version>-<pkgrel>. Once per version: bump it to release again.
 on:
   push:
-    branches-ignore: [main]
   pull_request:
   workflow_dispatch:
 
@@ -119,7 +119,8 @@ jobs:
           path: out
           merge-multiple: true
 
-      # Tag electron-v<pkgver>-<pkgrel>; bump pkgver (PKGBUILD) and version (package.json) for a new one.
+      # main: v<pkgver> (the latest release). Other branches: electron-v<pkgver>-<pkgrel> prerelease.
+      # Bump pkgver (PKGBUILD) and version (package.json) for a new one.
       - name: Is this version released yet?
         id: pre
         env:
@@ -127,7 +128,11 @@ jobs:
         run: |
           pkgver=$(sed -n 's/^pkgver=//p' outlook-electron/PKGBUILD)
           pkgrel=$(sed -n 's/^pkgrel=//p' outlook-electron/PKGBUILD)
-          tag="electron-v$pkgver-$pkgrel"
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            tag="v$pkgver"; echo "pre=false" >> "$GITHUB_OUTPUT"
+          else
+            tag="electron-v$pkgver-$pkgrel"; echo "pre=true" >> "$GITHUB_OUTPUT"
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "ver=$pkgver" >> "$GITHUB_OUTPUT"
           echo "arch=$pkgver-$pkgrel" >> "$GITHUB_OUTPUT"
@@ -144,8 +149,8 @@ jobs:
           tag_name: ${{ steps.pre.outputs.tag }}
           target_commitish: ${{ github.sha }}
           name: Outlook desktop ${{ steps.pre.outputs.tag }}
-          prerelease: true
-          make_latest: false
+          prerelease: ${{ steps.pre.outputs.pre == 'true' }}
+          make_latest: ${{ steps.pre.outputs.pre == 'true' && 'false' || 'true' }}
           files: out/*
           body: |
             Outlook on the web in its own window, for Arch, other Linux distros, Windows and macOS.
