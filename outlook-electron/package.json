@@ -11,7 +11,7 @@
     "name": "Rudolf Kapitány",
     "email": "metalralf@users.noreply.github.com"
   },
-  "homepage": "https://github.com/metalralf/outlook-tauri",
+  "homepage": "https://github.com/metalralf/outlook-electron",
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder"

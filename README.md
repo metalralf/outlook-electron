@@ -27,13 +27,13 @@ the `v0.3.0` tag. The shared-Electron version replaced it because it's noticeabl
 
 ## Install on Arch
 
-Download the package from the [latest release](https://github.com/metalralf/outlook-tauri/releases/latest),
+Download the package from the [latest release](https://github.com/metalralf/outlook-electron/releases/latest),
 then install the downloaded file (pacman won't install straight from the URL, since there's no
 `.sig` file):
 
 ```bash
-curl -LO https://github.com/metalralf/outlook-tauri/releases/download/v0.5.0/outlook-electron-0.5.0-1-any.pkg.tar.zst
-sudo pacman -U ./outlook-electron-0.5.0-1-any.pkg.tar.zst
+curl -LO https://github.com/metalralf/outlook-electron/releases/download/v0.7.0/outlook-electron-0.7.0-1-any.pkg.tar.zst
+sudo pacman -U ./outlook-electron-0.7.0-1-any.pkg.tar.zst
 ```
 
 ### Build it yourself (yay / makepkg)
@@ -59,7 +59,7 @@ Arch's electron launcher reads (`electron39-flags.conf` for `electron39`, and so
 
 ## Other platforms
 
-Every release on the [Releases page](https://github.com/metalralf/outlook-tauri/releases/latest) carries:
+Every release on the [Releases page](https://github.com/metalralf/outlook-electron/releases/latest) carries:
 
 | Platform | File | Notes |
 |---|---|---|
