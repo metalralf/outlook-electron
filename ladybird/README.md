@@ -53,7 +53,12 @@ version and the first `sha256sums` entry to its checksum, both from
 AppImage under Xvfb and tries Microsoft's sign-in form, and builds, installs and launches this
 package on Arch. Screenshots go to the run's artifacts (and, as base64 JPEGs, into the log).
 
-## What works (tested 21 Dec 2026, Ladybird 2026.51.2)
+## What works (tested 21-22 Dec 2026, Ladybird 2026.51.2)
+
+22 Dec, package 2026.51.2-2: app mode hides the address bar and tab strip; the AppImage runs
+through FUSE with it loaded and Outlook's sign-in reaches the password step; 117 MB installed.
+Used day to day since 21 Dec without problems reported.
+
 
 Tested in CI (Ubuntu 24.04 and Arch containers, Xvfb, CPU painting, no account):
 
