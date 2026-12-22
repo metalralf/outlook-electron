@@ -1,46 +1,48 @@
 # Maintainer: Rudolf Kapitány <metalralf at users dot noreply dot github dot com>
-# Experimental: Outlook on the web in Ladybird. Bundles Ladybird's official Linux AppImage
-# (alpha), unpacked into /opt so it needs no FUSE, and a launcher with its own profile.
+# Experimental: Outlook on the web in Ladybird, in an app-like window. Bundles Ladybird's
+# official Linux AppImage (alpha) as it is, compressed, and runs it through FUSE, plus a small
+# library that hides Ladybird's address bar and tab strip (see appmode.cpp).
 pkgname=outlook-ladybird
 pkgver=2026.51.2 # the bundled Ladybird release
-pkgrel=1
-pkgdesc="Outlook on the web in the Ladybird browser (experimental, Ladybird alpha bundled)"
+pkgrel=2
+pkgdesc="Outlook on the web in the Ladybird browser, in an app-like window (experimental, Ladybird alpha bundled)"
 arch=('x86_64')
 url="https://github.com/metalralf/outlook-tauri"
 license=('MIT' 'BSD-2-Clause')
-depends=('glibc' 'fontconfig' 'libglvnd' 'libx11' 'libxkbcommon-x11' 'xcb-util-cursor'
-         'libpipewire' 'hicolor-icon-theme')
-options=('!strip' '!debug')
+depends=('glibc' 'gcc-libs' 'fuse3' 'jq' 'fontconfig' 'libglvnd' 'libx11' 'libxkbcommon-x11'
+         'xcb-util-cursor' 'libpipewire' 'hicolor-icon-theme')
+makedepends=('qt6-base')
+options=('!strip' '!debug' '!lto')
 _appimage="ladybird-$pkgver-Linux-x86_64.AppImage"
 source=("$_appimage::https://download.ladybird.org/linux/$pkgver/$_appimage"
         "outlook-ladybird"
         "outlook-ladybird.desktop"
         "outlook-ladybird.png"
-        "LICENSE")
+        "LICENSE"
+        "LICENSE.ladybird"
+        "appmode.cpp"
+        "Makefile")
 noextract=("$_appimage")
 sha256sums=('4e0bff73fc36dd42d5a626a5d56d4910b2d2e05ece7bff8da9eba9bf998d5a3d'
-            'a12465137ffd5bc26d851312c1b8453f33305d99741f0515ebb670a13b0007b3'
+            '1c16a4d1a7d5fb22e27c5bacaf9152f73b5ac8e604345c678290048fea35125a'
             '3f1fe4fa446bfba9baf671cf355a130e211468e092ee2a893c9cfa7e3a7081d7'
             'b6a48725e0af3711ce94aac7334ad35860d6c73b112c63886f9da0dc861ddbe5'
-            '4a6601ca097dd14257c09c67f2ab1d681b569222717598e471015cda8724adea')
+            '4a6601ca097dd14257c09c67f2ab1d681b569222717598e471015cda8724adea'
+            '275f18944ac7ba41acabbb468387c1c9e8e2f81f7d49e6442dafe37c25ffeea7'
+            '282f0fb23649cb37719a5c4c3367e1c4a330555dd588a380045d6efa2486cdf8'
+            'd1638776a702ee45e7219ffac94b04e97ee2c66dd4d745f43b4e0114e749837e')
 
-prepare() {
-  rm -rf squashfs-root
-  chmod +x "$_appimage"
-  # An AppImage can unpack itself, without FUSE.
-  "./$_appimage" --appimage-extract >/dev/null
+build() {
+  make appmode.so
 }
 
 package() {
-  install -d "$pkgdir/opt/$pkgname"
-  cp -a squashfs-root "$pkgdir/opt/$pkgname/ladybird"
-  chmod -R u+rwX,go+rX,go-w "$pkgdir/opt/$pkgname/ladybird"
+  install -Dm755 "$_appimage" "$pkgdir/opt/$pkgname/ladybird.AppImage"
+  install -Dm755 appmode.so "$pkgdir/opt/$pkgname/appmode.so"
 
   install -Dm755 outlook-ladybird "$pkgdir/usr/bin/outlook-ladybird"
   install -Dm644 outlook-ladybird.desktop "$pkgdir/usr/share/applications/outlook-ladybird.desktop"
   install -Dm644 outlook-ladybird.png "$pkgdir/usr/share/icons/hicolor/128x128/apps/outlook-ladybird.png"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-  # Ladybird's own licence, from the AppImage.
-  find squashfs-root -maxdepth 4 -iname 'LICENSE*' -print -quit |
-    xargs -r -I{} install -Dm644 {} "$pkgdir/usr/share/licenses/$pkgname/LICENSE.ladybird"
+  install -Dm644 LICENSE.ladybird "$pkgdir/usr/share/licenses/$pkgname/LICENSE.ladybird"
 }

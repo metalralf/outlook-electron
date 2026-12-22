@@ -6,8 +6,13 @@ code). Ladybird is in **alpha**, so expect breakage.
 
 Ladybird can't be embedded in another app's window (it has no library API like WebKitGTK or
 CEF), so this isn't a Tauri build. It's a launcher that opens Outlook in Ladybird's own window
-with its own profile, so the sign-in stays separate and survives restarts. You get Ladybird's
-tab bar and address bar; there's no "app mode" in Ladybird yet.
+with its own profile, so the sign-in stays separate and survives restarts.
+
+**App mode.** Ladybird has no app mode, so the package adds one: a small library
+(`appmode.cpp`, loaded into Ladybird with `LD_PRELOAD`) hides the address bar and the tab strip,
+and the launcher switches Ladybird to the window manager's normal title bar. The tab strip comes
+back while a second tab is open (a link Outlook opens in a new tab), so you can switch and close
+it (Ctrl+Tab, Ctrl+W). `OUTLOOK_APPMODE=0 outlook-ladybird` gives the full browser window back.
 
 ## Install on Arch
 
@@ -16,9 +21,10 @@ cd ladybird
 makepkg -si
 ```
 
-The package bundles Ladybird's official Linux AppImage (unpacked into `/opt/outlook-ladybird`,
-so FUSE isn't needed), the `outlook-ladybird` launcher and an **Outlook (Ladybird)** menu entry.
-About 320 MB installed. It doesn't touch the Tauri `outlook-tauri` package; both can be installed.
+The package bundles Ladybird's official Linux AppImage as it is, compressed (about 120 MB on
+disk, against 320 MB unpacked), and runs it through FUSE (`fuse3`); without FUSE the launcher
+falls back to unpacking it at each start, which is slower. With it come the app mode library,
+the `outlook-ladybird` launcher and an **Outlook (Ladybird)** menu entry. It doesn't touch the Tauri `outlook-tauri` package; both can be installed.
 
 To use a Ladybird you already have instead (AUR `ladybird-git`, the Flatpak), run the launcher
 script on its own: it falls back to `ladybird` on `PATH`, then the Flatpak `org.ladybird.Ladybird`.
@@ -32,7 +38,8 @@ Environment variables for `outlook-ladybird`:
 | `OUTLOOK_URL` | `https://outlook.office.com/mail/` | page to open |
 | `OUTLOOK_UA` | `Chrome Linux Desktop` | Ladybird User-Agent preset, or `none` |
 | `OUTLOOK_PROFILE` | `~/.local/share/outlook-ladybird` | profile directory |
-| `LADYBIRD` | bundled copy | Ladybird binary to use |
+| `OUTLOOK_APPMODE` | `1` | `0` keeps Ladybird's address bar and tabs |
+| `LADYBIRD` | bundled AppImage | Ladybird binary to use |
 
 ## Updating Ladybird
 
@@ -61,5 +68,5 @@ Not tested, because it needs a real sign-in: your organisation's sign-in steps (
 Authenticator, conditional access that checks the browser) and Outlook's mail app itself after
 sign-in, which is the heavy part. Try it with your account and report what breaks.
 
-Known limits: no "app mode" (tab and address bars stay), no tray icon or desktop notifications
+Known limits: no tray icon or desktop notifications
 from this launcher, no passkeys without a Secret Service (gnome-keyring/KeePassXC) running.

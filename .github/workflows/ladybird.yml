@@ -1,8 +1,9 @@
 name: Ladybird
 
-# Experimental: how far does Outlook get in Ladybird? Downloads Ladybird's official Linux
-# AppImage, opens Outlook in its window under Xvfb, tries the sign-in form, and
-# uploads screenshots and logs. Separate from the Tauri build; never releases anything.
+# Experimental: Outlook in Ladybird. Opens Outlook through the outlook-ladybird launcher with
+# Ladybird's official AppImage (run through FUSE, as installed) and app mode, tries the sign-in
+# form, and builds, installs and launches the Arch package. Separate from the Tauri build; it
+# only ever publishes a prerelease named ladybird-<version>, never "latest".
 on:
   push:
     branches: ['claude/**', 'ladybird/**']
@@ -18,73 +19,53 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Download Ladybird (official AppImage)
-        id: lb
-        run: |
-          curl -fsSL https://download.ladybird.org/releases.json -o releases.json || true
-          echo "::group::releases.json"; cat releases.json || true; echo; echo "::endgroup::"
-          entry=$(jq -c '[.. | objects | select(.platform? == "Linux" and .architecture? == "x86_64" and ((.name? // "") | endswith(".AppImage")))][0] // empty' releases.json 2>/dev/null || true)
-          url=$(jq -r '.url // empty' <<<"${entry:-null}")
-          want=$(jq -r '.sha256 // empty' <<<"${entry:-null}")
-          url=${url:-https://download.ladybird.org/linux/latest/ladybird-Linux-x86_64.AppImage}
-          echo "AppImage: $url"
-          curl -fL "$url" -o ladybird.AppImage
-          sha256sum ladybird.AppImage | tee ladybird.sha256
-          [ -z "$want" ] || echo "$want  ladybird.AppImage" | sha256sum -c
-          chmod +x ladybird.AppImage
-          ./ladybird.AppImage --appimage-extract >/dev/null
-          echo "::group::files"; find squashfs-root -maxdepth 3 -type f -perm -u+x | head -50; echo "::endgroup::"
-          echo "url=$url" >> "$GITHUB_OUTPUT"
-          echo "root=$PWD/squashfs-root" >> "$GITHUB_OUTPUT"
-
-      - name: Install Xvfb and ImageMagick
+      - name: Install Xvfb, Qt headers and tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb imagemagick xdotool libopengl0 libpipewire-0.3-0t64 libxcb-cursor0 libegl1 libgl1 libxkbcommon-x11-0 \
-            libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0 libxcb-image0 \
-            libxcb-render-util0 fonts-dejavu-core
-          # Ubuntu 24.04 blocks unprivileged user namespaces, which Ladybird's sandbox may need.
+          sudo apt-get install -y xvfb imagemagick xdotool jq fuse3 qt6-base-dev libopengl0 libpipewire-0.3-0t64 \
+            libxcb-cursor0 libegl1 libgl1 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 \
+            libxcb-xinerama0 libxcb-randr0 libxcb-image0 libxcb-render-util0 fonts-dejavu-core
+          # Ubuntu 24.04 blocks unprivileged user namespaces, which Ladybird's sandbox needs.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
-      - name: Ladybird version
+      - name: Install like the package does (AppImage + app mode library + launcher)
         run: |
-          root=${{ steps.lb.outputs.root }}
-          xvfb-run -a "$root/AppRun" --version 2>&1 | head -5 || true
-          ls "$root/usr/bin"
+          eval "$(grep -E '^(pkgver|_appimage)=' ladybird/PKGBUILD)"
+          want=$(grep -oE "[0-9a-f]{64}" ladybird/PKGBUILD | head -1)
+          curl -fL "https://download.ladybird.org/linux/$pkgver/$_appimage" -o ladybird.AppImage
+          echo "$want  ladybird.AppImage" | sha256sum -c
+          make -C ladybird appmode.so
+          sudo install -Dm755 ladybird.AppImage /opt/outlook-ladybird/ladybird.AppImage
+          sudo install -Dm755 ladybird/appmode.so /opt/outlook-ladybird/appmode.so
+          sudo install -Dm755 ladybird/outlook-ladybird /usr/local/bin/outlook-ladybird
 
-      - name: Outlook in the Ladybird window (Chrome User-Agent, as the launcher uses)
+      - name: Outlook in app mode, and the sign-in form
         run: |
           mkdir -p out
-          TYPE_EMAIL=nobody@example.com xvfb-run -a -s "-screen 0 1280x800x24" ladybird/ci/gui-run.sh out chrome-ua \
-            "${{ steps.lb.outputs.root }}/AppRun" --profile-path "$(mktemp -d)" --log-all-js-exceptions \
-            --user-agent-preset "Chrome Linux Desktop"
-
-      - name: Outlook in the Ladybird window (Ladybird's own User-Agent)
-        run: |
-          TYPE_EMAIL=someone@outlook.com xvfb-run -a -s "-screen 0 1280x800x24" ladybird/ci/gui-run.sh out ladybird-ua \
-            "${{ steps.lb.outputs.root }}/AppRun" --profile-path "$(mktemp -d)" --log-all-js-exceptions
+          NO_URL=1 TYPE_EMAIL=someone@outlook.com OUTLOOK_APPMODE_DUMP=1 \
+            xvfb-run -a -s "-screen 0 1280x800x24" ladybird/ci/gui-run.sh out appmode outlook-ladybird
+          grep -q 'appmode: Ladybird::BrowserWindow' out/appmode.log && echo "App mode library loaded." \
+            || { echo "::error::The app mode library didn't load"; exit 1; }
+          grep 'appmode: .*\(LadybirdTabStrip\|LadybirdToolbarContainer\)' out/appmode.log || true
+          if grep -q 'appmode ..s: windows: none' out/appmode.notes; then echo "::error::No window"; exit 1; fi
 
       - name: Summary
         if: always()
         run: |
           {
-            echo "### Outlook in Ladybird"
-            echo "AppImage: ${{ steps.lb.outputs.url }}"; echo
-            echo '```'; cat ladybird.sha256 out/*.notes 2>/dev/null || true; echo '```'
+            echo "### Outlook in Ladybird (app mode)"
+            echo '```'; cat out/*.notes 2>/dev/null || true; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: outlook-in-ladybird
-          path: |
-            out/
-            releases.json
-            ladybird.sha256
+          path: out/
 
   arch-package:
     # Builds the Arch package from ladybird/PKGBUILD on Arch itself, installs it, checks that
-    # every bundled library resolves, and opens Outlook through the installed launcher.
+    # every library Ladybird needs resolves, and opens Outlook through the installed launcher.
     runs-on: ubuntu-24.04
     container: archlinux:latest
     permissions:
@@ -94,27 +75,34 @@ jobs:
       - name: Build and install the package
         run: |
           pacman -Syu --noconfirm --needed base-devel xorg-server-xvfb imagemagick libjpeg-turbo xdotool ttf-dejavu
+          pacman -S --noconfirm --needed $(bash -c 'source ladybird/PKGBUILD; echo "${depends[@]} ${makedepends[@]}"')
           useradd -m builder
           cp -r ladybird /home/builder/pkg && chown -R builder /home/builder/pkg
-          pacman -S --noconfirm --needed $(bash -c 'source ladybird/PKGBUILD; echo "${depends[@]}"')
           su builder -c 'cd ~/pkg && makepkg --noconfirm'
           pacman -U --noconfirm /home/builder/pkg/outlook-ladybird-*.pkg.tar.zst
           mkdir -p out && cp /home/builder/pkg/outlook-ladybird-*.pkg.tar.zst out/
           pacman -Qi outlook-ladybird | tee out/pacman-Qi.txt
-      - name: Check bundled libraries resolve
+          ls -l out/*.pkg.tar.zst
+          pacman -Ql outlook-ladybird
+      - name: Check Ladybird's libraries resolve
         run: |
-          cd /opt/outlook-ladybird/ladybird
-          for f in $(find usr/bin usr/lib* -type f \( -perm -u+x -o -name '*.so*' \)); do
+          cd "$(mktemp -d)"
+          /opt/outlook-ladybird/ladybird.AppImage --appimage-extract >/dev/null
+          for f in $(find squashfs-root/usr/bin squashfs-root/usr/libexec squashfs-root/usr/lib -type f \( -perm -u+x -o -name '*.so*' \)); do
             ldd "$f" 2>/dev/null | grep 'not found' | sed "s|^|$f: |"
           done | sort -u > "$GITHUB_WORKSPACE/out/missing-libs.txt"
           echo "Unresolved libraries: $(wc -l < "$GITHUB_WORKSPACE/out/missing-libs.txt")"
           head -40 "$GITHUB_WORKSPACE/out/missing-libs.txt"
+          rm -rf squashfs-root
       - name: Open Outlook with the installed launcher
         run: |
           useradd -m tester
           chmod 777 out
-          su tester -c "cd '$PWD' && NO_URL=1 xvfb-run -a -s '-screen 0 1280x800x24' \
+          # No FUSE in a container: the launcher falls back to unpacking the AppImage.
+          su tester -c "cd '$PWD' && NO_URL=1 OUTLOOK_APPMODE_DUMP=1 xvfb-run -a -s '-screen 0 1280x800x24' \
             ladybird/ci/gui-run.sh out arch-launcher outlook-ladybird" || true
+          grep -q 'appmode: Ladybird::BrowserWindow' out/arch-launcher.log && echo "App mode library loaded." \
+            || { echo "::error::The app mode library didn't load"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -135,5 +123,5 @@ jobs:
           else
             gh release create "$tag" "$pkg" --prerelease --latest=false --target "$GITHUB_SHA" \
               --title "Outlook in Ladybird $ver (experimental)" \
-              --notes "Arch package: Outlook on the web in Ladybird (alpha $ver bundled). See ladybird/README.md on the branch. Install: curl -LO <asset URL> && sudo pacman -U ./$(basename "$pkg")"
+              --notes "Arch package: Outlook on the web in Ladybird (alpha ${ver%-*} bundled), in an app-like window. Install: curl -LO <asset URL> && sudo pacman -U ./$(basename "$pkg")"
           fi

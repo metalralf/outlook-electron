@@ -1,37 +1,55 @@
 #!/usr/bin/env bash
-# Opens Outlook on the web in Ladybird, in a window with its own profile, so the sign-in
-# stays separate from any other Ladybird use and survives restarts.
+# Opens Outlook on the web in Ladybird, in an app-like window with its own profile, so the
+# sign-in stays separate from any other Ladybird use and survives restarts.
 #
 # Settings (environment variables):
-#   LADYBIRD          the Ladybird binary to use (default: the copy bundled in
-#                     /opt/outlook-ladybird, then `ladybird` on PATH, then the Flatpak)
+#   LADYBIRD          the Ladybird to run (default: the AppImage in /opt/outlook-ladybird,
+#                     then `ladybird` on PATH, then the Flatpak)
 #   OUTLOOK_URL       the page to open (default: Outlook for work/school accounts)
 #   OUTLOOK_UA        a Ladybird User-Agent preset, e.g. "Chrome Linux Desktop" (default),
 #                     or "none" for Ladybird's own User-Agent
 #   OUTLOOK_PROFILE   the profile directory (default: ~/.local/share/outlook-ladybird)
+#   OUTLOOK_APPMODE   0 to keep Ladybird's address bar and tabs (default: 1, hide them)
 set -euo pipefail
 
+prefix=/opt/outlook-ladybird
 url=${OUTLOOK_URL:-https://outlook.office.com/mail/}
 profile=${OUTLOOK_PROFILE:-${XDG_DATA_HOME:-$HOME/.local/share}/outlook-ladybird}
 ua=${OUTLOOK_UA:-Chrome Linux Desktop}
+appmode=${OUTLOOK_APPMODE:-1}
 
 if [[ -n ${LADYBIRD:-} ]]; then
     cmd=("$LADYBIRD")
-elif [[ -x /opt/outlook-ladybird/ladybird/AppRun ]]; then
-    cmd=(/opt/outlook-ladybird/ladybird/AppRun)
+elif [[ -x $prefix/ladybird.AppImage ]]; then
+    cmd=("$prefix/ladybird.AppImage")
+    # Without FUSE an AppImage can still run by unpacking itself first, which is slower.
+    if [[ ! -e /dev/fuse ]] || ! command -v fusermount3 >/dev/null; then
+        export APPIMAGE_EXTRACT_AND_RUN=1
+    fi
 elif command -v ladybird >/dev/null; then
     cmd=(ladybird)
-elif command -v Ladybird >/dev/null; then
-    cmd=(Ladybird)
 elif command -v flatpak >/dev/null && flatpak info org.ladybird.Ladybird >/dev/null 2>&1; then
     cmd=(flatpak run org.ladybird.Ladybird)
+    appmode=0 # LD_PRELOAD doesn't reach into the Flatpak sandbox
 else
     echo "outlook-ladybird: Ladybird isn't installed (see https://ladybird.org/download/)" >&2
     exit 1
 fi
 
-mkdir -p "$profile"
+mkdir -p "$profile/config"
 args=(--profile-path "$profile" --new-window)
 [[ $ua != none ]] && args+=(--user-agent-preset "$ua")
+
+if [[ $appmode != 0 && -f $prefix/appmode.so ]]; then
+    # The window manager's title bar instead of Ladybird's own, which lives in the tab strip
+    # that app mode hides.
+    settings=$profile/config/Settings.json
+    [[ -s $settings ]] || echo '{}' >"$settings"
+    if ! jq -e '.configVariables["ui.window.use_client_side_decorations"] == false' "$settings" >/dev/null 2>&1; then
+        tmp=$(mktemp "$settings.XXXXXX")
+        jq '.configVariables["ui.window.use_client_side_decorations"] = false' "$settings" >"$tmp" && mv "$tmp" "$settings"
+    fi
+    export LD_PRELOAD=$prefix/appmode.so${LD_PRELOAD:+:$LD_PRELOAD}
+fi
 
 exec "${cmd[@]}" "${args[@]}" "$@" "$url"
