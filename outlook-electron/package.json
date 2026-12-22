@@ -1,9 +1,10 @@
 {
   "name": "outlook-electron",
   "productName": "Outlook",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Outlook on the web in a desktop window",
   "main": "main.js",
+  "desktopName": "outlook-electron.desktop",
   "license": "MIT",
   "private": true,
   "author": {

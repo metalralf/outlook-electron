@@ -33,7 +33,7 @@ jobs:
           pacman -Qlp out/*.pkg.tar.zst
           echo "Package file size:"; du -h out/*.pkg.tar.zst
           (cd outlook-electron && tar -czf ../out/outlook-electron-pkgbuild.tar.gz \
-            PKGBUILD main.js package.json icon.png outlook-electron.sh outlook-electron.desktop LICENSE)
+            PKGBUILD main.js preload.js package.json icon.png outlook-electron.sh outlook-electron.desktop LICENSE)
 
       - name: Install it with the system Electron and start it on a virtual display
         run: |

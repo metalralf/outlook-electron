@@ -6,6 +6,7 @@ executableName: outlook-electron
 copyright: MIT
 files:
   - main.js
+  - preload.js
   - package.json
   - icon.png
 icon: icon.png

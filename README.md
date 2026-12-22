@@ -15,7 +15,9 @@ the `v0.3.0` tag. The shared-Electron version replaced it because it's noticeabl
 
 - Opens Outlook on the web (work/school accounts by default)
 - Stays signed in across restarts
-- Allows desktop notifications for new mail and reminders (and no other permissions)
+- Desktop notifications for new mail, also while the window is hidden; clicking one opens the
+  window. (Calendar reminders only show inside Outlook: their desktop version needs Web Push,
+  which Electron doesn't have.)
 - Closing the window hides it to the tray; quit from the tray menu
 - Links in emails open in your default browser; Microsoft sign-in stays in the app
 - Follows the desktop's light/dark setting live

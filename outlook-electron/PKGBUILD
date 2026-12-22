@@ -3,7 +3,7 @@
 # Outlook on the web running on Arch's shared, pacman-updated Electron: this package is just the
 # app's own few files. Build it from this folder: yay -Bi .   (or: makepkg -si)
 pkgname=outlook-electron
-pkgver=0.6.1
+pkgver=0.7.0
 pkgrel=1
 _electron=electron   # the Electron it runs on; e.g. electron39 to share another app's version
 pkgdesc="Outlook on the web in a desktop window (runs on the system Electron)"
@@ -12,11 +12,11 @@ url="https://github.com/metalralf/outlook-tauri"
 license=('MIT')
 depends=("$_electron" 'glib2' 'libnotify' 'xdg-utils' 'hicolor-icon-theme')
 optdepends=('xdg-desktop-portal: follow the desktop light/dark setting live')
-source=('main.js' 'package.json' 'icon.png' 'outlook-electron.sh' 'outlook-electron.desktop' 'LICENSE')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+source=('main.js' 'preload.js' 'package.json' 'icon.png' 'outlook-electron.sh' 'outlook-electron.desktop' 'LICENSE')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
-  install -Dm644 -t "$pkgdir/usr/lib/$pkgname" main.js package.json icon.png
+  install -Dm644 -t "$pkgdir/usr/lib/$pkgname" main.js preload.js package.json icon.png
   sed "s/@ELECTRON@/$_electron/g" outlook-electron.sh > launcher
   install -Dm755 launcher "$pkgdir/usr/bin/$pkgname"
   install -Dm644 outlook-electron.desktop "$pkgdir/usr/share/applications/$pkgname.desktop"
