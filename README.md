@@ -5,6 +5,8 @@ instead of carrying its own Chromium. The package itself is just the app's few f
 50 KB); Chromium comes from the `electron` package, which pacman keeps updated and which every
 other app built on the same Electron version shares.
 
+Unofficial app, not affiliated with or endorsed by Microsoft.
+
 For **Windows, macOS and other Linux distros** there are ordinary installers that carry their
 own Electron: see [Other platforms](#other-platforms).
 
@@ -27,13 +29,13 @@ the `v0.3.0` tag. The shared-Electron version replaced it because it's noticeabl
 
 ## Install on Arch
 
-Download the package from the [latest release](https://github.com/metalralf/outlook-tauri/releases/latest),
+Download the package from the [latest release](https://github.com/metalralf/outlook-electron/releases/latest),
 then install the downloaded file (pacman won't install straight from the URL, since there's no
 `.sig` file):
 
 ```bash
-curl -LO https://github.com/metalralf/outlook-tauri/releases/download/v0.5.0/outlook-electron-0.5.0-1-any.pkg.tar.zst
-sudo pacman -U ./outlook-electron-0.5.0-1-any.pkg.tar.zst
+curl -LO https://github.com/metalralf/outlook-electron/releases/download/v0.7.0/outlook-electron-0.7.0-1-any.pkg.tar.zst
+sudo pacman -U ./outlook-electron-0.7.0-1-any.pkg.tar.zst
 ```
 
 ### Build it yourself (yay / makepkg)
@@ -59,7 +61,7 @@ Arch's electron launcher reads (`electron39-flags.conf` for `electron39`, and so
 
 ## Other platforms
 
-Every release on the [Releases page](https://github.com/metalralf/outlook-tauri/releases/latest) carries:
+Every release on the [Releases page](https://github.com/metalralf/outlook-electron/releases/latest) carries:
 
 | Platform | File | Notes |
 |---|---|---|
