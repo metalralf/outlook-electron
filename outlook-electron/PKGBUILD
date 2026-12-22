@@ -3,7 +3,7 @@
 # Outlook on the web running on Arch's shared, pacman-updated Electron: this package is just the
 # app's own few files. Build it from this folder: yay -Bi .   (or: makepkg -si)
 pkgname=outlook-electron
-pkgver=0.6.0
+pkgver=0.6.1
 pkgrel=1
 _electron=electron   # the Electron it runs on; e.g. electron39 to share another app's version
 pkgdesc="Outlook on the web in a desktop window (runs on the system Electron)"

@@ -4,7 +4,6 @@
 
 const { app, BrowserWindow, Menu, Tray, nativeImage, nativeTheme, session, shell } = require('electron');
 const { spawn, execFile } = require('node:child_process');
-const fs = require('node:fs');
 const path = require('node:path');
 
 app.setName('outlook-electron');
@@ -137,111 +136,6 @@ function keepSessionCookies(ses) {
   });
 }
 
-/**
- * Saved start page. Outlook's scripts, styles and images have a version in their file names and stay
- * in Chromium's disk cache for a year, so they load from disk already. Only the small start page that
- * lists them is asked for again on every launch. Keep a copy, open with it, and check for a new one
- * once a day in the background. A new version is used from the next launch.
- *
- * The copy is fetched without cookies, so it never holds mail, account data or sign-in responses.
- * Outlook itself accepts a start page up to 30 days old. Turn it off with OUTLOOK_SAVED_PAGE=0.
- */
-const SAVED_PAGE_ON = !process.env.OUTLOOK_URL && process.env.OUTLOOK_SAVED_PAGE !== '0';
-const SAVED_PAGE_CHECK_MS = 24 * 3600 * 1000;
-const SAVED_PAGE_MAX_AGE_MS = 14 * 24 * 3600 * 1000;
-const savedPageFile = () => path.join(app.getPath('userData'), 'start-page.json');
-/** Not kept: cookies, and headers that describe the transfer rather than the page. */
-const DROPPED_HEADERS = new Set(['set-cookie', 'content-encoding', 'content-length', 'transfer-encoding', 'connection']);
-
-function readSavedPage() {
-  try {
-    const page = JSON.parse(fs.readFileSync(savedPageFile(), 'utf8'));
-    const age = Date.now() - page.savedAt;
-    if (age >= 0 && age < SAVED_PAGE_MAX_AGE_MS && isInternal(page.url) && page.headers && page.body) return page;
-  } catch {
-    /* none yet, or unreadable */
-  }
-  return null;
-}
-
-function dropSavedPage() {
-  fs.rmSync(savedPageFile(), { force: true });
-}
-
-/** Fetches the start page if the saved one is missing or more than a day old. */
-async function refreshSavedPage() {
-  const saved = readSavedPage();
-  if (saved && Date.now() - saved.savedAt < SAVED_PAGE_CHECK_MS) return;
-  try {
-    // An in-memory session of its own: no cookies go out, and none come back into the app.
-    const ses = session.fromPartition('start-page');
-    // Electron leaves res.url empty, so note where the redirects lead.
-    let url = START_URL;
-    ses.webRequest.onBeforeRedirect((details) => (url = details.redirectURL));
-    const res = await ses.fetch(START_URL, { signal: AbortSignal.timeout(30000) });
-    const body = await res.text();
-    const isOutlook = new URL(url).pathname === new URL(START_URL).pathname && body.includes('name=scriptVer');
-    if (res.status !== 200 || !isInternal(url) || !isOutlook) return;
-    const headers = [...res.headers]
-      .filter(([name]) => !DROPPED_HEADERS.has(name.toLowerCase()))
-      .map(([name, value]) => ({ name, value }));
-    const page = { savedAt: Date.now(), url, headers, body: Buffer.from(body).toString('base64') };
-    const tmp = savedPageFile() + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(page), { mode: 0o600 });
-    fs.renameSync(tmp, savedPageFile());
-  } catch {
-    /* offline: keep the old copy and try again later */
-  }
-}
-
-/**
- * Opens Outlook, answering the first request for the start page from the saved copy. Everything after
- * that, reloads included, goes to Microsoft as usual.
- */
-async function openStartPage(wc) {
-  const page = SAVED_PAGE_ON ? readSavedPage() : null;
-  if (!page) return wc.loadURL(START_URL);
-  const dbg = wc.debugger;
-  try {
-    dbg.attach('1.3');
-    dbg.on('message', async (_event, method, params) => {
-      if (method !== 'Fetch.requestPaused') return;
-      const { requestId } = params;
-      try {
-        await dbg.sendCommand('Fetch.fulfillRequest', {
-          requestId, responseCode: 200, responseHeaders: page.headers, body: page.body,
-        });
-      } catch {
-        await dbg.sendCommand('Fetch.continueRequest', { requestId }).catch(() => {});
-      }
-      if (dbg.isAttached()) dbg.detach();
-    });
-    await dbg.sendCommand('Fetch.enable', { patterns: [{ urlPattern: page.url, resourceType: 'Document' }] });
-  } catch {
-    if (dbg.isAttached()) dbg.detach();
-    return wc.loadURL(START_URL);
-  }
-  // When a start page doesn't work, Outlook reloads itself or goes to its error page. If that happens
-  // right after opening, don't use this copy again. Coming back from the sign-in page is normal.
-  const openedAt = Date.now();
-  const outlookHost = new URL(page.url).host;
-  let previousHost = null;
-  wc.on('did-navigate', (_event, url) => {
-    const { host, pathname } = new URL(url);
-    const wentWrong = pathname.endsWith('/olkerror.html') || (host === outlookHost && previousHost === outlookHost);
-    if (wentWrong && Date.now() - openedAt < 60000) dropSavedPage();
-    previousHost = host;
-  });
-  return wc.loadURL(page.url);
-}
-
-function keepStartPageFresh() {
-  if (!SAVED_PAGE_ON) return;
-  // After startup is over; then hourly, since the app can stay in the tray for days.
-  setTimeout(refreshSavedPage, 20000);
-  setInterval(refreshSavedPage, 3600 * 1000);
-}
-
 function createMainWindow() {
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -291,7 +185,7 @@ function createMainWindow() {
     }
   });
 
-  openStartPage(wc).catch(() => {}); // a failed load shows Chromium's error page
+  mainWindow.loadURL(START_URL);
 }
 
 function createTray() {
@@ -384,6 +278,5 @@ if (!app.requestSingleInstanceLock()) {
     followColorScheme();
     createMainWindow();
     createTray();
-    keepStartPageFresh();
   });
 }
