@@ -5,6 +5,8 @@ instead of carrying its own Chromium. The package itself is just the app's few f
 50 KB); Chromium comes from the `electron` package, which pacman keeps updated and which every
 other app built on the same Electron version shares.
 
+Unofficial app, not affiliated with or endorsed by Microsoft.
+
 For **Windows, macOS and other Linux distros** there are ordinary installers that carry their
 own Electron: see [Other platforms](#other-platforms).
 
