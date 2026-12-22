@@ -2,7 +2,7 @@
 // shared Electron; on Windows, macOS and other Linux distros it ships with its own.
 'use strict';
 
-const { app, BrowserWindow, Menu, Tray, nativeImage, nativeTheme, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, Notification, Tray, ipcMain, nativeImage, nativeTheme, session, shell } = require('electron');
 const { spawn, execFile } = require('node:child_process');
 const path = require('node:path');
 
@@ -150,6 +150,7 @@ function createMainWindow() {
       sandbox: true,
       nodeIntegration: false,
       spellcheck: true,
+      preload: path.join(__dirname, 'preload.js'),
     },
   });
   mainWindow.setMenu(null);
@@ -186,6 +187,42 @@ function createMainWindow() {
   });
 
   mainWindow.loadURL(START_URL);
+}
+
+/** New mail caught by preload.js: show it as a desktop notification that opens the window. */
+const announced = new Set(); // Outlook can hear about the same mail more than once
+const openNotifications = new Set(); // keeps them from being garbage-collected, which loses the click
+
+function notifyNewMail(event, mail) {
+  if (!mainWindow || event.sender !== mainWindow.webContents || !isInternal(event.senderFrame?.url)) return;
+  if (announced.has(mail.itemId)) return;
+  announced.add(mail.itemId);
+  if (announced.size > 500) announced.delete(announced.values().next().value);
+  // Looking at Outlook already: the mail just appeared in the list.
+  if (mainWindow.isFocused()) return;
+
+  let body = [mail.subject, mail.preview].filter(Boolean).join('\n').slice(0, 300);
+  // Linux desktops may read the text as HTML-like markup; mail text must not be able to use that.
+  if (process.platform === 'linux') body = body.replace(/</g, '‹').replace(/>/g, '›');
+
+  const notification = new Notification({
+    title: mail.sender || 'New mail',
+    body,
+    icon: ICON,
+  });
+  openNotifications.add(notification);
+  if (openNotifications.size > 50) openNotifications.delete(openNotifications.values().next().value);
+  const done = () => openNotifications.delete(notification);
+  notification.on('click', () => {
+    done();
+    showMain();
+  });
+  notification.on('close', done);
+  notification.on('failed', (_event, error) => {
+    done();
+    console.error('Notification failed:', error);
+  });
+  notification.show();
 }
 
 function createTray() {
@@ -275,6 +312,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(() => {
     setUpSession(session.defaultSession);
+    ipcMain.on('new-mail', notifyNewMail);
     followColorScheme();
     createMainWindow();
     createTray();
