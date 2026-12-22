@@ -1,114 +1,209 @@
-name: Build
+name: Build (Arch package + Windows, macOS, Linux installers)
 
+# Arch: a tiny package on the system Electron, built and smoke-tested in an Arch container.
+# Windows / macOS / other Linux: installers that carry their own Electron (electron-builder).
+# Pushes to main publish everything as the latest release v<version>; pushes to other branches
+# as a prerelease electron-v<version>-<pkgrel>. Once per version: bump it to release again.
 on:
   push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
-  # Publishing a release (GitHub website: Releases > Draft a new release) builds the
-  # packages and attaches them to that release.
-  release:
-    types: [published]
 
 permissions:
-  contents: write # needed to attach packages to releases
+  contents: write # publish the prerelease
 
 jobs:
-  linux:
-    # 24.04: GTK 4 recent enough for the Tauri 3 / CEF runtime.
+  arch:
     runs-on: ubuntu-24.04
+    container: archlinux:base-devel
     steps:
       - uses: actions/checkout@v5
 
-      # On a push to main: if the version in tauri.conf.json has no release yet, this run
-      # creates the tag + release. Otherwise it only builds. Bump the version to release.
-      - name: Decide whether this push makes a release
-        id: rel
+      - name: Build the package with makepkg
         run: |
-          version=$(jq -r .version src-tauri/tauri.conf.json)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ] \
-             && ! git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
-            echo "auto=true" >> "$GITHUB_OUTPUT"
-            echo "v$version isn't released yet: this run will release it."
-          else
-            echo "auto=false" >> "$GITHUB_OUTPUT"
-          fi
+          pacman -Syu --noconfirm --needed glib2 libnotify xdg-utils hicolor-icon-theme
+          useradd -m builder
+          cp -r outlook-electron /home/builder/pkg
+          chown -R builder /home/builder/pkg
+          # Dependencies are installed later for the smoke test; makepkg only packs files here.
+          su builder -c 'cd ~/pkg && makepkg --nodeps --noconfirm'
+          mkdir -p out
+          cp /home/builder/pkg/*.pkg.tar.zst out/
+          pacman -Qip out/*.pkg.tar.zst
+          pacman -Qlp out/*.pkg.tar.zst
+          echo "Package file size:"; du -h out/*.pkg.tar.zst
+          (cd outlook-electron && tar -czf ../out/outlook-electron-pkgbuild.tar.gz \
+            PKGBUILD main.js package.json icon.png outlook-electron.sh outlook-electron.desktop LICENSE)
 
-      - name: Install Linux build dependencies
+      - name: Install it with the system Electron and start it on a virtual display
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libnss3 libasound2t64 \
-            librsvg2-dev libxdo-dev libssl-dev patchelf file
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-
-      - name: Build .deb, .rpm and AppImage
-        run: npx --yes @tauri-apps/cli@3.0.0-alpha.7 build
-
-      # Install the .deb and start it on a virtual display: catches packages that don't launch.
-      - name: Smoke test the .deb
-        run: |
-          deb=$(ls src-tauri/target/release/bundle/deb/*.deb)
-          dpkg-deb -f "$deb" Depends
-          dpkg-deb -c "$deb" | awk '{print $6}' | grep -v '/$' | head -60
-          sudo apt-get install -y "./$deb" xvfb dbus-x11 > /dev/null
-          # Shared libraries the app and Chromium need (to keep the Arch PKGBUILD's depends right).
-          for f in /usr/bin/outlook-tauri $(dpkg -L "$(dpkg-deb -f "$deb" Package)" | grep '\.so$'); do
-            objdump -p "$f" 2>/dev/null | awk '/NEEDED/ {print $2}'
-          done | sort -u | tr '\n' ' '; echo
+          pacman -S --noconfirm --needed xorg-server-xvfb dbus
+          pacman -U --noconfirm out/*.pkg.tar.zst   # pulls in Arch's electron
+          pacman -Q | grep -E "^electron"
+          echo "Installed size of the app itself:"; pacman -Qi outlook-electron | grep 'Installed Size'
           set +e
-          OUTLOOK_URL=https://example.com/ timeout 30 dbus-run-session -- xvfb-run -a outlook-tauri > smoke.log 2>&1
+          # --no-sandbox: Chromium's sandbox can't start inside the CI container.
+          su builder -c 'OUTLOOK_URL=https://example.com/ timeout 30 dbus-run-session -- xvfb-run -a outlook-electron --no-sandbox' > smoke.log 2>&1
           code=$?
           set -e
           tail -40 smoke.log
           # 124 = still running when the timeout stopped it, which is what we want.
           if [ "$code" != 124 ]; then echo "::error::App exited early with code $code"; exit 1; fi
 
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: outlook-for-linux-${{ github.sha }}
+          name: arch
+          if-no-files-found: error
+          path: out/*
+
+  installers:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            flag: --linux
+          - os: windows-latest
+            flag: --win
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: outlook-electron
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: outlook-electron/package-lock.json
+
+      - name: Tools for the .rpm
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm
+
+      - run: npm ci
+
+      - name: Build installers
+        run: npx electron-builder ${{ matrix.flag }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+      - name: Sizes
+        run: ls -la dist | grep -E '\.(exe|dmg|AppImage|deb|rpm)$'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ runner.os }}
           if-no-files-found: error
           path: |
-            src-tauri/target/release/bundle/deb/*.deb
-            src-tauri/target/release/bundle/rpm/*.rpm
-            src-tauri/target/release/bundle/appimage/*.AppImage
+            outlook-electron/dist/*.exe
+            outlook-electron/dist/*.dmg
+            outlook-electron/dist/*.AppImage
+            outlook-electron/dist/*.deb
+            outlook-electron/dist/*.rpm
 
-      # Fixed, space-free file names so download links (and the AUR PKGBUILD) are predictable:
-      # outlook-tauri_<version>_amd64.deb / outlook-tauri-<version>.x86_64.rpm / outlook-tauri_<version>_amd64.AppImage
-      - name: Rename packages for the release
-        if: github.event_name == 'release' || steps.rel.outputs.auto == 'true'
+  prerelease:
+    needs: [arch, installers]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    outputs:
+      new: ${{ steps.pre.outputs.new }}
+      tag: ${{ steps.pre.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
+      # main: v<pkgver> (the latest release). Other branches: electron-v<pkgver>-<pkgrel> prerelease.
+      # Bump pkgver (PKGBUILD) and version (package.json) for a new one.
+      - name: Is this version released yet?
+        id: pre
         env:
-          AUTO_VERSION: ${{ steps.rel.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "release" ]; then version="${GITHUB_REF_NAME#v}"; else version="$AUTO_VERSION"; fi
-          mkdir -p release
-          cp src-tauri/target/release/bundle/deb/*.deb "release/outlook-tauri_${version}_amd64.deb"
-          cp src-tauri/target/release/bundle/rpm/*.rpm "release/outlook-tauri-${version}.x86_64.rpm"
-          cp src-tauri/target/release/bundle/appimage/*.AppImage "release/outlook-tauri_${version}_amd64.AppImage"
-          (cd release && sha256sum * | tee SHA256SUMS)
+          pkgver=$(sed -n 's/^pkgver=//p' outlook-electron/PKGBUILD)
+          pkgrel=$(sed -n 's/^pkgrel=//p' outlook-electron/PKGBUILD)
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            tag="v$pkgver"; echo "pre=false" >> "$GITHUB_OUTPUT"
+          else
+            tag="electron-v$pkgver-$pkgrel"; echo "pre=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "ver=$pkgver" >> "$GITHUB_OUTPUT"
+          echo "arch=$pkgver-$pkgrel" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$tag already released"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+          (cd out && ls -la && sha256sum * | tee SHA256SUMS)
 
-      - name: Attach packages to the release
-        if: github.event_name == 'release'
-        uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v2
+        if: steps.pre.outputs.new == 'true'
         with:
-          files: release/*
-
-      - name: Create the tag and release
-        if: steps.rel.outputs.auto == 'true'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.rel.outputs.version }}
+          tag_name: ${{ steps.pre.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: v${{ steps.rel.outputs.version }}
-          generate_release_notes: true
-          files: release/*
+          name: Outlook desktop ${{ steps.pre.outputs.tag }}
+          prerelease: ${{ steps.pre.outputs.pre == 'true' }}
+          make_latest: ${{ steps.pre.outputs.pre == 'true' && 'false' || 'true' }}
+          files: out/*
+          body: |
+            Outlook on the web in its own window, for Arch, other Linux distros, Windows and macOS.
+
+            **Arch** (tiny package, runs on Arch's shared `electron`). Download first, then install the file:
+            ```
+            curl -LO https://github.com/${{ github.repository }}/releases/download/${{ steps.pre.outputs.tag }}/outlook-electron-${{ steps.pre.outputs.arch }}-any.pkg.tar.zst
+            sudo pacman -U ./outlook-electron-${{ steps.pre.outputs.arch }}-any.pkg.tar.zst
+            ```
+
+            **Windows:** `outlook-electron-${{ steps.pre.outputs.ver }}-windows-x64-setup.exe` installs for your user only, no admin rights needed.
+            Or `outlook-electron-${{ steps.pre.outputs.ver }}-windows-x64-portable.exe` runs without installing.
+            It isn't code-signed, so SmartScreen may warn: More info > Run anyway.
+
+            **macOS:** `outlook-electron-${{ steps.pre.outputs.ver }}-macos.dmg` (Intel and Apple silicon; added a little after the rest). Drag Outlook to Applications.
+            It isn't notarized, so the first start is blocked: open System Settings > Privacy & Security and click Open Anyway.
+
+            **Other Linux:** `.AppImage` (any distro: chmod +x, then run), `.deb` (Debian/Ubuntu) or `.rpm` (Fedora/openSUSE).
+
+  # macOS runners can sit in a queue for a long time, so the .dmg is added to the
+  # prerelease afterwards instead of holding everything else back.
+  mac:
+    needs: [prerelease]
+    if: github.event_name == 'push'
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: outlook-electron
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: outlook-electron/package-lock.json
+
+      - run: npm ci
+
+      - name: Build the .dmg
+        run: npx electron-builder --mac && ls -la dist/*.dmg
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-macOS
+          path: outlook-electron/dist/*.dmg
+
+      - name: Add it to the prerelease
+        if: needs.prerelease.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prerelease.outputs.tag }}
+        run: gh release upload "$TAG" dist/*.dmg -R "$GITHUB_REPOSITORY" --clobber
