@@ -20,6 +20,7 @@ the `v0.3.0` tag. The shared-Electron version replaced it because it's noticeabl
 - Links in emails open in your default browser; Microsoft sign-in stays in the app
 - Follows the desktop's light/dark setting live
 - Window title follows Outlook's page title (folder and unread count)
+- Opens faster by keeping Outlook's start page on disk (see [Startup](#startup))
 - Launching it twice just brings the existing window forward
 - Reports itself as plain Chrome, so Microsoft treats it as a supported browser
 
@@ -78,12 +79,22 @@ To build them yourself: `cd outlook-electron && npm ci && npx electron-builder` 
 | `OUTLOOK_EXTRA_HOSTS` | Comma-separated extra domains to keep in-app, e.g. your company's SSO (`sso.example.com,example.okta.com`) | none |
 | `OUTLOOK_THEME` | `light` or `dark` to force one; otherwise it follows the desktop's light/dark setting live | system |
 | `OUTLOOK_USER_AGENT` | Override the user agent if Microsoft starts complaining | Chrome's, without the Electron part |
+| `OUTLOOK_SAVED_PAGE` | `0` to always fetch the start page from Microsoft | on |
 
 ## Light / dark mode
 
 The app reads the desktop's light/dark preference from the freedesktop portal (GNOME, KDE and
 others publish it there) and follows changes live. Outlook follows it when its own theme setting
 (**Settings > General > Appearance**) is set to follow the system.
+
+## Startup
+
+Outlook's scripts, styles and images carry their version in the file name, and Chromium keeps them
+on disk for a year, so they aren't downloaded again until Microsoft changes them. The app also keeps
+the small start page that lists them (`start-page.json` in its data folder), opens with it, and
+checks for a new one once a day in the background. A new Outlook version is used from the next
+launch after that check. The page is fetched without signing in, so it holds no mail or account
+data. It is only used with the default start page, not with `OUTLOOK_URL`.
 
 ## Graphics
 
