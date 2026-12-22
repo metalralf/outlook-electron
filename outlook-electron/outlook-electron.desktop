@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Outlook
+GenericName=Email client
+Comment=Outlook on the web in a desktop window
+Exec=outlook-electron %U
+Icon=outlook-electron
+Terminal=false
+Categories=Office;Email;Network;
+StartupWMClass=outlook-electron
+StartupNotify=true

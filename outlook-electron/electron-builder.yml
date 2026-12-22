@@ -1,0 +1,54 @@
+# Installers for Windows, macOS and Linux distros other than Arch (those carry their own Electron).
+# Arch uses the PKGBUILD in this folder instead, on the system Electron.
+appId: dev.local.outlook-electron
+productName: Outlook
+executableName: outlook-electron
+copyright: MIT
+files:
+  - main.js
+  - package.json
+  - icon.png
+icon: icon.png
+directories:
+  output: dist
+publish: null
+artifactName: outlook-electron-${version}-${os}-${arch}.${ext}
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+nsis:
+  # Installs for the current user only: no administrator rights needed.
+  oneClick: true
+  perMachine: false
+  artifactName: outlook-electron-${version}-windows-${arch}-setup.${ext}
+portable:
+  artifactName: outlook-electron-${version}-windows-x64-portable.${ext}
+
+mac:
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch: [universal]
+  # No Apple certificate: ad-hoc signed, so macOS asks once before the first start.
+  identity: "-"
+dmg:
+  artifactName: outlook-electron-${version}-macos.${ext}
+
+linux:
+  category: Office
+  maintainer: Rudolf Kapitány
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+    - target: rpm
+      arch: [x64]
+  desktop:
+    entry:
+      Name: Outlook
+      StartupWMClass: outlook-electron
